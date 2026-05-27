@@ -1,0 +1,17 @@
+[project]
+name = "car-vision-vlm"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "torch>=2.5",
+    "ultralytics>=8.3",
+    "timm>=1.0",
+    "transformers>=4.48",
+    "pillow>=11",
+    "pynvml>=11.5",
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.34",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-cov>=6", "ruff>=0.11", "mypy>=1.15"]
