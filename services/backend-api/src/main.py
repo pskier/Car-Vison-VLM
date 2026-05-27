@@ -30,7 +30,7 @@ async def health():
 
 
 @app.post("/predict")
-async def predict(file: UploadFile = File(...)):  # noqa: B008
+async def predict(file: UploadFile = File(...)):
     image_bytes = await file.read()
     request_id = str(uuid.uuid4())[:8]
 

@@ -20,5 +20,12 @@ repos:
     rev: v1.15.0
     hooks:
       - id: mypy
-        args: [--config-file=pyproject.toml]
+        name: mypy-backend-api
+        args: [--config-file=pyproject.toml, services/backend-api/src]
         additional_dependencies: [pydantic, pydantic-settings, types-Pillow]
+        pass_filenames: false
+      - id: mypy
+        name: mypy-ai-engine
+        args: [--config-file=pyproject.toml, services/ai-engine/src]
+        additional_dependencies: [pydantic, types-Pillow]
+        pass_filenames: false
