@@ -1,5 +1,3 @@
-from pathlib import Path
-
 import timm
 import torch
 from PIL import Image
@@ -11,13 +9,10 @@ class TraditionalPipeline:
         self.device = device if torch.cuda.is_available() else "cpu"
         self.detector = YOLO("yolov10x.pt")
         self.classifier = timm.create_model(
-            "efficientnetv2_rw_l",
-            pretrained=False,
-            num_classes=196,
+            "tf_efficientnetv2_l",
+            pretrained=True,
+            num_classes=65,
         )
-        ckpt_path = Path("models/efficientnetv2_l_cars.pth")
-        if ckpt_path.exists():
-            self.classifier.load_state_dict(torch.load(ckpt_path, map_location=self.device))
         self.classifier.to(self.device).eval()
         self.idx_to_car = self._build_class_map()
 

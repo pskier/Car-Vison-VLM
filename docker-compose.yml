@@ -40,6 +40,20 @@ services:
       redis:
         condition: service_healthy
 
+  celery-worker:
+    build:
+      context: ./services/backend-api
+    command: celery -A src.celery_app worker --loglevel=info --concurrency=1
+    environment:
+      DATABASE_URL: postgresql+asyncpg://carvision:carvision@postgres:5432/carvision
+      REDIS_URL: redis://redis:6379/0
+      AI_ENGINE_URL: http://ai-engine:9000
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+
   frontend:
     build:
       context: ./services/frontend

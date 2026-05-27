@@ -1,9 +1,11 @@
 import uuid
 from contextlib import asynccontextmanager
 
+from celery.result import AsyncResult
 from fastapi import FastAPI, File, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 
+from src.celery_app import celery_app
 from src.database import init_db
 from src.tasks import run_multimodal_pipeline, run_traditional_pipeline
 
@@ -47,10 +49,6 @@ async def predict(file: UploadFile = File(...)):
 
 @app.get("/results/{task_id}")
 async def get_result(task_id: str):
-    from celery.result import AsyncResult
-
-    from src.celery_app import celery_app
-
     result = AsyncResult(task_id, app=celery_app)
     if result.failed():
         return {"status": "failed", "error": str(result.result)}

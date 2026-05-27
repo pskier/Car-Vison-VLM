@@ -12,8 +12,7 @@ class MultimodalPipeline:
             "vikhyatk/moondream2",
             trust_remote_code=True,
             torch_dtype=torch.float16,
-            device_map=self.device,
-        )
+        ).to(self.device)
         self.tokenizer = AutoTokenizer.from_pretrained("vikhyatk/moondream2")
 
     def predict(self, image: Image.Image):

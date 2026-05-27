@@ -1,4 +1,6 @@
+import base64
 import hashlib
+import os
 
 import httpx
 
@@ -22,12 +24,8 @@ def run_multimodal_pipeline(self, image_bytes: list):
 
 
 def _call_ai_engine(pipeline: str, image_bytes: list) -> dict:
-    import base64
-
     b64 = base64.b64encode(bytes(image_bytes)).decode()
     payload = {"pipeline": pipeline, "image_base64": b64}
-
-    import os
 
     url = os.getenv("AI_ENGINE_URL", "http://ai-engine:9000") + "/predict"
     resp = httpx.post(url, json=payload, timeout=120.0)
