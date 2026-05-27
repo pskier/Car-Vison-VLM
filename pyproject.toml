@@ -4,22 +4,22 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = [
-    "E", "W", "F",   
-    "I",              
-    "N",              
-    "UP",             
-    "PL",             
-    "RUF",            
-    "B",              
-    "SIM",            
+    "E", "W", "F",
+    "I",
+    "N",
+    "UP",
+    "PL",
+    "RUF",
+    "B",
+    "SIM",
 ]
 ignore = [
-    "E501",     
-    "PLR2004", 
+    "E501",
+    "PLR2004",
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/*" = ["S101"]   
+"tests/*" = ["S101"]
 
 [tool.ruff.format]
 quote-style = "double"
