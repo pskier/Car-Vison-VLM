@@ -95,10 +95,16 @@ class TraditionalPipeline:
         bbox = det_results.boxes.xyxy[0].cpu().tolist()
         car_crop = image.crop(bbox)
 
+        max_side = max(car_crop.size)
+        squared_image = Image.new("RGB", (max_side, max_side), (128, 128, 128))
+        offset = ((max_side - car_crop.size[0]) // 2, (max_side - car_crop.size[1]) // 2)
+        squared_image.paste(car_crop, offset)
+
         transform = timm.data.create_transform(
             **timm.data.resolve_model_data_config(self.classifier),
         )
-        input_tensor = transform(car_crop).unsqueeze(0).to(self.device)
+        # Przekazujemy proporcjonalny, kwadratowy obraz zamiast zgniecionego wycinka
+        input_tensor = transform(squared_image).unsqueeze(0).to(self.device)
 
         with torch.no_grad():
             logits = self.classifier(input_tensor)

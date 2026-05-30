@@ -3,3 +3,5 @@ beautifulsoup4>=4.13
 httpx>=0.28
 redis>=5.2
 Pillow>=11
+matplotlib>=3.9
+numpy>=2.0

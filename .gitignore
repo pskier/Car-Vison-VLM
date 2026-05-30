@@ -8,6 +8,7 @@ __pycache__/
 checkpoints/
 model-cache/
 reports/
+test_images/
 .coverage
 .pytest_cache/
 .mypy_cache/

@@ -2,6 +2,7 @@ import time
 from dataclasses import asdict, dataclass
 
 import pynvml
+import torch
 from PIL import Image
 
 from src.pipelines.multimodal import MultimodalPipeline
@@ -20,7 +21,7 @@ class PredictionResult:
 
 
 class PipelineOrchestrator:
-    def __init__(self):
+    def __init__(self) -> None:
         self.traditional = TraditionalPipeline()
         self.multimodal = MultimodalPipeline()
         try:
@@ -29,18 +30,25 @@ class PipelineOrchestrator:
         except Exception:
             self.device_handle = None
 
-    def _get_vram_usage(self) -> float:
-        if self.device_handle is None:
-            return 0.0
-        info = pynvml.nvmlDeviceGetMemoryInfo(self.device_handle)
-        return info.used / 1024**2
+    def _reset_vram_peak(self) -> None:
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+            torch.cuda.reset_peak_memory_stats()
+
+    def _get_vram_peak(self) -> float:
+        if torch.cuda.is_available():
+            return torch.cuda.max_memory_allocated() / 1024**2
+        return 0.0
 
     async def run_traditional(self, image: Image.Image) -> dict:
-        vram_before = self._get_vram_usage()
+        self._reset_vram_peak()
+
         t0 = time.perf_counter()
         make, model, conf, bbox = self.traditional.predict(image)
         elapsed = (time.perf_counter() - t0) * 1000
-        vram_after = self._get_vram_usage()
+
+        vram_peak = self._get_vram_peak()
+
         return asdict(
             PredictionResult(
                 pipeline="traditional",
@@ -48,17 +56,20 @@ class PipelineOrchestrator:
                 model=model,
                 confidence=conf,
                 inference_time_ms=elapsed,
-                vram_peak_mb=vram_after - vram_before,
+                vram_peak_mb=vram_peak,
                 bbox=bbox,
             )
         )
 
     async def run_multimodal(self, image: Image.Image) -> dict:
-        vram_before = self._get_vram_usage()
+        self._reset_vram_peak()
+
         t0 = time.perf_counter()
         make, model, conf = self.multimodal.predict(image)
         elapsed = (time.perf_counter() - t0) * 1000
-        vram_after = self._get_vram_usage()
+
+        vram_peak = self._get_vram_peak()
+
         return asdict(
             PredictionResult(
                 pipeline="multimodal",
@@ -66,6 +77,6 @@ class PipelineOrchestrator:
                 model=model,
                 confidence=conf,
                 inference_time_ms=elapsed,
-                vram_peak_mb=vram_after - vram_before,
+                vram_peak_mb=vram_peak,
             )
         )

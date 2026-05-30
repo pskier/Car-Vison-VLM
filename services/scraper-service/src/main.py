@@ -19,23 +19,42 @@ class OtomotoScraper:
     def __init__(self):
         self.base_url = "https://www.otomoto.pl/osobowe"
 
-    async def search(self, make: str, model: str, max_pages: int = 2) -> list[dict]:
+    async def search(self, make: str, model: str, max_pages: int = 1) -> list[dict]:
         listings = []
+
+        make_slug = make.lower().strip().replace(" ", "-")
+        model_slug = model.lower().strip().replace(" ", "-")
+
+        if make_slug == "mercedes-benz":
+            make_slug = "mercedes"
+        if "series" in model_slug:
+            model_slug = "seria-" + model_slug.replace("-series", "")
+
         async with async_playwright() as p:
             browser = await p.chromium.launch(
                 headless=True,
-                args=["--no-sandbox", "--disable-blink-features=AutomationControlled"],
+                args=[
+                    "--no-sandbox",
+                    "--disable-setuid-sandbox",
+                    "--disable-infobars",
+                    "--window-position=0,0",
+                    "--ignore-certificate-errors",
+                    "--disable-blink-features=AutomationControlled",
+                ],
             )
             context = await browser.new_context(
                 user_agent=random.choice(USER_AGENTS),
-                viewport={"width": 1920, "height": 1080},
+                viewport={"width": 1280, "height": 720},
                 locale="pl-PL",
-            )
-            await context.add_init_script(
-                "Object.defineProperty(navigator, 'webdriver', {get: () => undefined});"
+                timezone_id="Europe/Warsaw",
             )
 
             page = await context.new_page()
+
+            await page.set_extra_http_headers(
+                {"Accept-Language": "pl-PL,pl;q=0.9,en-US;q=0.8,en;q=0.7"}
+            )
+
             for page_num in range(1, max_pages + 1):
                 url = f"{self.base_url}/{make}/{model}?page={page_num}"
                 try:
