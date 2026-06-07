@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import timm
 import torch
 from PIL import Image
@@ -13,8 +15,26 @@ class TraditionalPipeline:
             pretrained=True,
             num_classes=65,
         )
+
+        self._load_finetuned_weights()
+
         self.classifier.to(self.device).eval()
         self.idx_to_car = self._build_class_map()
+
+    def _load_finetuned_weights(self):
+        weights_dir = Path(__file__).resolve().parents[1] / "training" / "weights"
+        weights_path = weights_dir / "efficientnetv2_l_cars.pth"
+
+        if not weights_path.exists():
+            self.fine_tuned = False
+            return
+
+        try:
+            state_dict = torch.load(weights_path, map_location=self.device)
+            self.classifier.load_state_dict(state_dict)
+            self.fine_tuned = True
+        except Exception:
+            self.fine_tuned = False
 
     def _build_class_map(self) -> dict[int, tuple[str, str]]:
         cars = [
@@ -103,7 +123,6 @@ class TraditionalPipeline:
         transform = timm.data.create_transform(
             **timm.data.resolve_model_data_config(self.classifier),
         )
-        # Przekazujemy proporcjonalny, kwadratowy obraz zamiast zgniecionego wycinka
         input_tensor = transform(squared_image).unsqueeze(0).to(self.device)
 
         with torch.no_grad():

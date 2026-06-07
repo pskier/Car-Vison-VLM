@@ -9,6 +9,8 @@ checkpoints/
 model-cache/
 reports/
 test_images/
+dataset/
+training/weights/
 .coverage
 .pytest_cache/
 .mypy_cache/

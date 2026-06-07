@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from src.celery_app import celery_app
 from src.database import init_db
-from src.tasks import run_multimodal_pipeline, run_traditional_pipeline
+from src.tasks import run_multimodal_pipeline, run_qwen_vl_pipeline, run_traditional_pipeline
 
 
 @asynccontextmanager
@@ -38,11 +38,13 @@ async def predict(file: UploadFile = File(...)):
 
     traditional_task = run_traditional_pipeline.delay(list(image_bytes))
     multimodal_task = run_multimodal_pipeline.delay(list(image_bytes))
+    qwen_vl_task = run_qwen_vl_pipeline.delay(list(image_bytes))
 
     return {
         "request_id": request_id,
         "traditional_task_id": traditional_task.id,
         "multimodal_task_id": multimodal_task.id,
+        "qwen_vl_task_id": qwen_vl_task.id,
         "status": "processing",
     }
 

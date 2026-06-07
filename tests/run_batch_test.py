@@ -1,12 +1,14 @@
 # ruff: noqa: PLR0915
+import argparse
 import csv
 import json
 import os
 import sys
 import time
 from collections import defaultdict
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import httpx
 import matplotlib.pyplot as plt
@@ -17,20 +19,64 @@ DATASET_DIR = Path(__file__).parent / "test_images" / "front"
 CSV_PATH = DATASET_DIR / "front_test.csv"
 REPORTS_BASE_DIR = Path(__file__).parent / "reports"
 
+MAKE_ALIASES = {
+    "mercedes": "mercedes-benz",
+    "mercedes benz": "mercedes-benz",
+}
 
-def load_ground_truth(csv_path: Path) -> list[dict]:
-    """Wczytaj CSV z adnotacjami."""
+COLORS = [
+    "#2196F3",
+    "#FF9800",
+    "#4CAF50",
+    "#E91E63",
+    "#9C27B0",
+    "#00BCD4",
+    "#FF5722",
+    "#795548",
+    "#607D8B",
+    "#F44336",
+]
+
+PIPELINE_CONFIGS: dict[str, dict] = {
+    "traditional": {
+        "label": "Tradycyjny\n(YOLO+CNN)",
+        "color": COLORS[0],
+        "task_key": "traditional_task_id",
+    },
+    "multimodal": {
+        "label": "Multimodalny\n(Moondream2)",
+        "color": COLORS[1],
+        "task_key": "multimodal_task_id",
+    },
+    "qwen_vl": {
+        "label": "VLM\n(Qwen2.5-VL 7B)",
+        "color": COLORS[2],
+        "task_key": "qwen_vl_task_id",
+    },
+    "traditional_ft": {
+        "label": "Tradycyjny\n(fine-tuned)",
+        "color": COLORS[3],
+        "task_key": "traditional_ft_task_id",
+    },
+}
+
+DEFAULT_PIPELINES = ["traditional", "multimodal"]
+
+
+def normalize(s: str) -> str:
+    return s.strip().lower()
+
+
+def load_ground_truth(csv_path: Path) -> list[dict[str, str]]:
     rows = []
     with open(csv_path, newline="", encoding="utf-8") as f:
-        reader = csv.DictReader(f)
-        for row in reader:
+        for row in csv.DictReader(f):
             rows.append(row)
     print(f"Wczytano {len(rows)} adnotacji z {csv_path.name}")
     return rows
 
 
-def predict_image(filename: str) -> dict | None:
-    """Wyslij zdjecie do backendu, zwroc wyniki obu pipeline'ow."""
+def predict_image(filename: str, pipelines: list[str]) -> dict | None:
     filepath = DATASET_DIR / filename
     if not filepath.exists():
         print(f"  BRAK pliku: {filename}")
@@ -51,21 +97,25 @@ def predict_image(filename: str) -> dict | None:
         return None
 
     data = resp.json()
+    results: dict[str, dict | None] = {}
 
-    results = {}
-    for task_key, pipe_name in [
-        ("traditional_task_id", "traditional"),
-        ("multimodal_task_id", "multimodal"),
-    ]:
-        task_id = data[task_key]
-        for _attempt in range(30):
+    for pipe_name in pipelines:
+        cfg = PIPELINE_CONFIGS[pipe_name]
+        task_key = cfg["task_key"]
+        task_id = data.get(task_key)
+        if not task_id:
+            print(f"  brak task_id dla {pipe_name} w {filename}")
+            results[pipe_name] = None
+            continue
+
+        for _ in range(30):
             try:
                 r = httpx.get(f"{BACKEND_URL}/results/{task_id}", timeout=10)
                 rdata = r.json()
                 if rdata["status"] == "completed":
                     results[pipe_name] = rdata["result"]
                     break
-                elif rdata["status"] == "failed":
+                if rdata["status"] == "failed":
                     print(f"  {pipe_name} failed for {filename}: {rdata.get('error')}")
                     results[pipe_name] = None
                     break
@@ -79,16 +129,15 @@ def predict_image(filename: str) -> dict | None:
     return results
 
 
-def normalize(s: str) -> str:
-    """Normalizuj string do porownania."""
-    return s.strip().lower()
+def resolve_make(raw: str) -> str:
+    cleaned = normalize(raw)
+    return MAKE_ALIASES.get(cleaned, cleaned)
 
 
-def evaluate(ground_truth: list[dict], all_results: dict) -> dict:
-    pipeline_names = ["traditional", "multimodal"]
-    metrics = {}
+def evaluate(ground_truth: list[dict], all_results: dict[str, dict], pipelines: list[str]) -> dict:
+    metrics: dict[str, Any] = {}
 
-    for pipe in pipeline_names:
+    for pipe in pipelines:
         correct_make = 0
         correct_full = 0
         total = 0
@@ -96,15 +145,13 @@ def evaluate(ground_truth: list[dict], all_results: dict) -> dict:
         per_model = defaultdict(lambda: {"correct": 0, "total": 0})
         inference_times = []
         vram_peaks = []
+        errors_by_image: list[dict] = []
 
         for row in ground_truth:
             filename = row["filename"]
-            make_aliases = {
-                "mercedes": "mercedes-benz",
-                "mercedes-benz": "mercedes-benz",
-            }
-            true_make = make_aliases.get(normalize(row["make"]), normalize(row["make"]))
+            true_make = resolve_make(row["make"])
             true_model = normalize(row["model"])
+            model_key = f"{true_make}_{true_model}"
 
             if filename not in all_results or all_results[filename] is None:
                 continue
@@ -113,13 +160,11 @@ def evaluate(ground_truth: list[dict], all_results: dict) -> dict:
                 continue
 
             total += 1
-            pred_make = make_aliases.get(
-                normalize(result.get("make", "")), normalize(result.get("make", ""))
-            )
+            pred_make = resolve_make(result.get("make", ""))
             pred_model = normalize(result.get("model", ""))
 
             per_make[true_make]["total"] += 1
-            per_model[f"{true_make}_{true_model}"]["total"] += 1
+            per_model[model_key]["total"] += 1
 
             if pred_make == true_make:
                 correct_make += 1
@@ -127,7 +172,17 @@ def evaluate(ground_truth: list[dict], all_results: dict) -> dict:
 
             if pred_make == true_make and pred_model == true_model:
                 correct_full += 1
-                per_model[f"{true_make}_{true_model}"]["correct"] += 1
+                per_model[model_key]["correct"] += 1
+            else:
+                errors_by_image.append(
+                    {
+                        "filename": filename,
+                        "true_make": true_make,
+                        "true_model": true_model,
+                        "pred_make": pred_make,
+                        "pred_model": pred_model,
+                    }
+                )
 
             inference_times.append(result.get("inference_time_ms", 0))
             vram_peaks.append(result.get("vram_peak_mb", 0))
@@ -145,184 +200,240 @@ def evaluate(ground_truth: list[dict], all_results: dict) -> dict:
             "avg_vram_peak_mb": round(avg_vram, 2),
             "per_make": {k: round(v["correct"] / v["total"], 4) for k, v in per_make.items()},
             "per_model": {k: round(v["correct"] / v["total"], 4) for k, v in per_model.items()},
+            "error_details": errors_by_image,
         }
 
     return metrics
 
 
-def generate_charts(metrics: dict, reports_dir: Path):
-    pipe_labels = ["Tradycyjny\n(YOLO+CNN)", "Multimodalny\n(Moondream2)"]
-    colors = ["#2196F3", "#FF9800"]
+def generate_charts(metrics: dict, pipelines: list[str], reports_dir: Path):
+    n = len(pipelines)
+    cfg = {p: PIPELINE_CONFIGS[p] for p in pipelines}
+    pipe_labels = [cfg[p]["label"] for p in pipelines]
+    pipe_colors = [cfg[p]["color"] for p in pipelines]
 
-    _, ax = plt.subplots(figsize=(8, 5))
-    x = np.arange(2)
+    # Chart 1: Accuracy comparison (grouped bars)
+    _, ax = plt.subplots(figsize=(max(8, n * 3), 5))
+    x = np.arange(n)
     width = 0.3
-    make_accs = [
-        metrics["traditional"]["make_accuracy"] * 100,
-        metrics["multimodal"]["make_accuracy"] * 100,
-    ]
-    full_accs = [
-        metrics["traditional"]["full_accuracy"] * 100,
-        metrics["multimodal"]["full_accuracy"] * 100,
-    ]
-    ax.bar(x - width / 2, make_accs, width, label="Accuracy (marka)", color=colors[0])
-    ax.bar(x + width / 2, full_accs, width, label="Accuracy (marka+model)", color=colors[1])
+    make_accs = [metrics[p]["make_accuracy"] * 100 for p in pipelines]
+    full_accs = [metrics[p]["full_accuracy"] * 100 for p in pipelines]
+    ax.bar(
+        x - width / 2,
+        make_accs,
+        width,
+        label="Accuracy (marka)",
+        color=pipe_colors[0] if n <= 3 else "#2196F3",
+    )
+    ax.bar(
+        x + width / 2,
+        full_accs,
+        width,
+        label="Accuracy (marka+model)",
+        color=pipe_colors[-1] if n <= 3 else "#FF9800",
+    )
     ax.set_xticks(x)
-    ax.set_xticklabels(pipe_labels)
+    ax.set_xticklabels(pipe_labels, fontsize=8)
     ax.set_ylabel("Accuracy (%)")
-    ax.set_title("Porownanie accuracy pipeline'ow")
+    ax.set_title(f"Porownanie accuracy pipeline'ow (n={metrics[pipelines[0]]['total_images']})")
     ax.legend()
-    ax.set_ylim(0, 105)
-    for i, v in enumerate(make_accs):
-        ax.text(i - width / 2, v + 1, f"{v:.1f}%", ha="center", fontsize=9)
-    for i, v in enumerate(full_accs):
-        ax.text(i + width / 2, v + 1, f"{v:.1f}%", ha="center", fontsize=9)
+    ax.set_ylim(0, 110)
+    for i, (v_make, v_full) in enumerate(zip(make_accs, full_accs, strict=False)):
+        ax.text(i - width / 2, v_make + 1.5, f"{v_make:.1f}%", ha="center", fontsize=8)
+        ax.text(i + width / 2, v_full + 1.5, f"{v_full:.1f}%", ha="center", fontsize=8)
     plt.tight_layout()
     plt.savefig(reports_dir / "accuracy_comparison.png", dpi=150)
     plt.close()
     print("  Zapisano: accuracy_comparison.png")
 
-    # Wykres 2: Inference time
-    _, ax = plt.subplots(figsize=(8, 5))
-    times = [
-        metrics["traditional"]["avg_inference_time_ms"],
-        metrics["multimodal"]["avg_inference_time_ms"],
-    ]
-    bars = ax.bar(pipe_labels, times, color=colors, width=0.5)
+    _, ax = plt.subplots(figsize=(max(8, n * 2.5), 5))
+    times = [metrics[p]["avg_inference_time_ms"] for p in pipelines]
+    bars = ax.bar(range(n), times, color=pipe_colors, width=0.5)
+    ax.set_xticks(range(n))
+    ax.set_xticklabels(pipe_labels, fontsize=8)
     ax.set_ylabel("Sredni czas (ms)")
     ax.set_title("Sredni czas inferencji")
     for bar, v in zip(bars, times, strict=False):
         ax.text(
             bar.get_x() + bar.get_width() / 2,
-            bar.get_height() + 5,
+            bar.get_height() + max(times) * 0.02,
             f"{v:.0f} ms",
             ha="center",
-            fontsize=10,
+            fontsize=9,
         )
     plt.tight_layout()
     plt.savefig(reports_dir / "inference_time.png", dpi=150)
     plt.close()
     print("  Zapisano: inference_time.png")
 
-    # Wykres 3: VRAM
-    _, ax = plt.subplots(figsize=(8, 5))
-    vrams = [
-        metrics["traditional"]["avg_vram_peak_mb"],
-        metrics["multimodal"]["avg_vram_peak_mb"],
-    ]
-    bars = ax.bar(pipe_labels, vrams, color=colors, width=0.5)
+    # Chart 3: VRAM
+    _, ax = plt.subplots(figsize=(max(8, n * 2.5), 5))
+    vrams = [metrics[p]["avg_vram_peak_mb"] for p in pipelines]
+    bars = ax.bar(range(n), vrams, color=pipe_colors, width=0.5)
+    ax.set_xticks(range(n))
+    ax.set_xticklabels(pipe_labels, fontsize=8)
     ax.set_ylabel("Srednie VRAM (MB)")
     ax.set_title("Srednie zuzycie VRAM")
     for bar, v in zip(bars, vrams, strict=False):
         ax.text(
             bar.get_x() + bar.get_width() / 2,
-            bar.get_height() + 5,
+            bar.get_height() + max(vrams) * 0.02,
             f"{v:.0f} MB",
             ha="center",
-            fontsize=10,
+            fontsize=9,
         )
     plt.tight_layout()
     plt.savefig(reports_dir / "vram_comparison.png", dpi=150)
     plt.close()
     print("  Zapisano: vram_comparison.png")
 
-    # Wykres 4: Per-make accuracy
-    all_makes = sorted(
-        set(
-            list(metrics["traditional"]["per_make"].keys())
-            + list(metrics["multimodal"]["per_make"].keys())
-        )
-    )
+    # Chart 4: Per-make accuracy
+    all_makes = sorted(set().union(*[set(metrics[p]["per_make"].keys()) for p in pipelines]))
     if all_makes:
-        _, ax = plt.subplots(figsize=(14, 6))
+        _, ax = plt.subplots(figsize=(14, 7))
         x = np.arange(len(all_makes))
-        width = 0.35
-        trad_accs = [metrics["traditional"]["per_make"].get(m, 0) * 100 for m in all_makes]
-        multi_accs = [metrics["multimodal"]["per_make"].get(m, 0) * 100 for m in all_makes]
-        ax.bar(x - width / 2, trad_accs, width, label="Tradycyjny", color=colors[0])
-        ax.bar(x + width / 2, multi_accs, width, label="Multimodalny", color=colors[1])
+        w = 0.8 / n
+        for j, pipe in enumerate(pipelines):
+            accs = [metrics[pipe]["per_make"].get(m, 0) * 100 for m in all_makes]
+            ax.bar(
+                x + w * (j - (n - 1) / 2),
+                accs,
+                w,
+                label=cfg[pipe]["label"].replace("\n", " "),
+                color=pipe_colors[j],
+            )
         ax.set_xticks(x)
         ax.set_xticklabels(all_makes, rotation=45, ha="right", fontsize=8)
         ax.set_ylabel("Accuracy (%)")
         ax.set_title("Accuracy per marka")
-        ax.legend()
-        ax.set_ylim(0, 105)
+        ax.legend(fontsize=7)
+        ax.set_ylim(0, 110)
         plt.tight_layout()
         plt.savefig(reports_dir / "per_make_accuracy.png", dpi=150)
         plt.close()
         print("  Zapisano: per_make_accuracy.png")
 
+    # Chart 5: Per-model accuracy (top 20)
+    all_models = sorted(set().union(*[set(metrics[p]["per_model"].keys()) for p in pipelines]))
+    if all_models:
+        top_models = sorted(
+            all_models,
+            key=lambda m: max(metrics[p]["per_model"].get(m, 0) for p in pipelines),
+            reverse=True,
+        )[:30]
+        _, ax = plt.subplots(figsize=(16, 8))
+        x = np.arange(len(top_models))
+        w = 0.8 / n
+        for j, pipe in enumerate(pipelines):
+            accs = [metrics[pipe]["per_model"].get(m, 0) * 100 for m in top_models]
+            ax.bar(
+                x + w * (j - (n - 1) / 2),
+                accs,
+                w,
+                label=cfg[pipe]["label"].replace("\n", " "),
+                color=pipe_colors[j],
+            )
+        ax.set_xticks(x)
+        ax.set_xticklabels(top_models, rotation=90, ha="right", fontsize=6)
+        ax.set_ylabel("Accuracy (%)")
+        ax.set_title("Accuracy per model (top 30)")
+        ax.legend(fontsize=7)
+        ax.set_ylim(0, 110)
+        plt.tight_layout()
+        plt.savefig(reports_dir / "per_model_accuracy.png", dpi=150)
+        plt.close()
+        print("  Zapisano: per_model_accuracy.png")
+
     print("  Wszystkie wykresy wygenerowane.")
 
 
-def save_results(results: dict, metrics: dict, reports_dir: Path):
-    """Zapisz szczegolowe wyniki do CSV i JSON."""
+def save_results(results: dict, metrics: dict, pipelines: list[str], reports_dir: Path):
+    gt = load_ground_truth(CSV_PATH)
+
+    csv_rows = []
+    header = ["filename", "true_make", "true_model"]
+    for p in pipelines:
+        header += [f"{p}_make", f"{p}_model", f"{p}_conf", f"{p}_time_ms", f"{p}_vram_mb"]
+
+    for row in gt:
+        fname = row["filename"]
+        row_data = [fname, row["make"], row["model"]]
+        for p in pipelines:
+            r = results.get(fname, {}).get(p) or {}
+            row_data += [
+                r.get("make", ""),
+                r.get("model", ""),
+                r.get("confidence", ""),
+                r.get("inference_time_ms", ""),
+                r.get("vram_peak_mb", ""),
+            ]
+        csv_rows.append(row_data)
+
     csv_path = reports_dir / "results.csv"
     with open(csv_path, "w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
-        writer.writerow(
-            [
-                "filename",
-                "true_make",
-                "true_model",
-                "trad_make",
-                "trad_model",
-                "trad_conf",
-                "trad_time_ms",
-                "trad_vram_mb",
-                "multi_make",
-                "multi_model",
-                "multi_conf",
-                "multi_time_ms",
-                "multi_vram_mb",
-            ]
-        )
-        for row in load_ground_truth(CSV_PATH):
-            fname = row["filename"]
-            trad = results.get(fname, {}).get("traditional") or {}
-            multi = results.get(fname, {}).get("multimodal") or {}
-            writer.writerow(
-                [
-                    fname,
-                    row["make"],
-                    row["model"],
-                    trad.get("make", ""),
-                    trad.get("model", ""),
-                    trad.get("confidence", ""),
-                    trad.get("inference_time_ms", ""),
-                    trad.get("vram_peak_mb", ""),
-                    multi.get("make", ""),
-                    multi.get("model", ""),
-                    multi.get("confidence", ""),
-                    multi.get("inference_time_ms", ""),
-                    multi.get("vram_peak_mb", ""),
-                ]
-            )
+        writer.writerow(header)
+        writer.writerows(csv_rows)
     print(f"  Zapisano: {csv_path}")
 
     json_path = reports_dir / "summary.json"
+    meta = {
+        "run_name": reports_dir.name,
+        "timestamp": datetime.now(UTC).isoformat(),
+        "pipelines": pipelines,
+        "total_images": metrics[pipelines[0]]["total_images"],
+        "dataset": "front_test.csv",
+    }
+    # Remove error_details before saving (they're large, keep per-model only)
+    clean_metrics = {}
+    for p, m in metrics.items():
+        clean_metrics[p] = {k: v for k, v in m.items() if k != "error_details"}
+    clean_metrics["_meta"] = meta
     with open(json_path, "w", encoding="utf-8") as f:
-        json.dump(metrics, f, indent=2, ensure_ascii=False)
+        json.dump(clean_metrics, f, indent=2, ensure_ascii=False)
     print(f"  Zapisano: {json_path}")
 
 
+def parse_args():
+    parser = argparse.ArgumentParser(description="Batch test — Car Vision VLM")
+    parser.add_argument(
+        "--pipelines",
+        "-p",
+        nargs="+",
+        choices=list(PIPELINE_CONFIGS.keys()),
+        default=DEFAULT_PIPELINES,
+        help="Pipeline'y do uruchomienia (domyslnie: traditional, multimodal)",
+    )
+    parser.add_argument(
+        "--backend-url",
+        default=os.getenv("BACKEND_URL", "http://localhost:8000"),
+        help="URL backendu",
+    )
+    return parser.parse_args()
+
+
 def main():
+    args = parse_args()
+    pipelines = args.pipelines
+    backend_url = args.backend_url
+
     run_name = datetime.now().strftime("%Y%m%d_%H%M%S")
     reports_dir = REPORTS_BASE_DIR / run_name
     reports_dir.mkdir(parents=True, exist_ok=True)
 
-    print("=" * 60)
-    print("  BATCH TEST - Car Vision VLM")
-    print("=" * 60)
+    print("=" * 70)
+    print("  BATCH TEST — Car Vision VLM")
+    print("=" * 70)
+    print(f"  Pipeline'y: {', '.join(pipelines)}")
     print()
 
     ground_truth = load_ground_truth(CSV_PATH)
     print(f"  Zdjecia: {len(ground_truth)}")
-    print(f"  Backend: {BACKEND_URL}")
+    print(f"  Backend: {backend_url}")
     print()
 
     try:
-        r = httpx.get(f"{BACKEND_URL}/health", timeout=5)
+        r = httpx.get(f"{backend_url}/health", timeout=5)
         print(f"  Backend: OK {r.json()}")
     except Exception as e:
         print(f"  Backend: ERROR {e}")
@@ -330,19 +441,18 @@ def main():
         sys.exit(1)
     print()
 
-    all_results = {}
+    all_results: dict[str, dict] = {}
     for i, row in enumerate(ground_truth):
         filename = row["filename"]
         print(f"  [{i + 1}/{len(ground_truth)}] {filename} ...", end=" ")
-        result = predict_image(filename)
+        result = predict_image(filename, pipelines)
         if result:
             all_results[filename] = result
-            trad = result.get("traditional") or {}
-            multi = result.get("multimodal") or {}
-            print(
-                f"trad={trad.get('make', '?')}/{trad.get('model', '?')}  "
-                f"multi={multi.get('make', '?')}/{multi.get('model', '?')}"
-            )
+            parts = []
+            for p in pipelines:
+                r = result.get(p) or {}
+                parts.append(f"{p}={r.get('make', '?')}/{r.get('model', '?')}")
+            print(" | ".join(parts))
         else:
             print("ERROR")
 
@@ -350,11 +460,11 @@ def main():
     print(f"  Przetworzono: {len(all_results)}/{len(ground_truth)} zdjec")
     print()
 
-    metrics = evaluate(ground_truth, all_results)
+    metrics = evaluate(ground_truth, all_results, pipelines)
 
-    for pipe in ["traditional", "multimodal"]:
+    for pipe in pipelines:
         m = metrics[pipe]
-        print(f"  {pipe}:")
+        print(f"  [{pipe}]:")
         print(f"     Zdjecia: {m['total_images']}")
         print(f"     Accuracy (marka):       {m['make_accuracy'] * 100:.1f}%")
         print(f"     Accuracy (marka+model): {m['full_accuracy'] * 100:.1f}%")
@@ -363,16 +473,16 @@ def main():
         print()
 
     print("  Generowanie wykresow...")
-    generate_charts(metrics, reports_dir)
+    generate_charts(metrics, pipelines, reports_dir)
 
     print("  Zapis wynikow...")
-    save_results(all_results, metrics, reports_dir)
+    save_results(all_results, metrics, pipelines, reports_dir)
 
     print()
-    print("=" * 60)
+    print("=" * 70)
     print("  Batch test zakonczony.")
     print(f"  Wyniki w: {reports_dir}")
-    print("=" * 60)
+    print("=" * 70)
 
 
 if __name__ == "__main__":

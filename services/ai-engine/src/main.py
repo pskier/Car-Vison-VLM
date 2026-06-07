@@ -33,6 +33,8 @@ async def predict(payload: dict):
         result = await orchestrator.run_traditional(image)
     elif pipeline_type == "multimodal":
         result = await orchestrator.run_multimodal(image)
+    elif pipeline_type == "qwen_vl":
+        result = await orchestrator.run_qwen_vl(image)
     else:
         return {"error": f"Unknown pipeline: {pipeline_type}"}
 

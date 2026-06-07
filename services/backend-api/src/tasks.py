@@ -23,6 +23,12 @@ def run_multimodal_pipeline(self, image_bytes: list):
     return result
 
 
+@celery_app.task(bind=True, max_retries=2)
+def run_qwen_vl_pipeline(self, image_bytes: list):
+    result = _call_ai_engine("qwen_vl", image_bytes)
+    return result
+
+
 def _call_ai_engine(pipeline: str, image_bytes: list) -> dict:
     b64 = base64.b64encode(bytes(image_bytes)).decode()
     payload = {"pipeline": pipeline, "image_base64": b64}
