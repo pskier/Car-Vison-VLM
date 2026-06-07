@@ -172,6 +172,9 @@ def download_bing(dataset_dir: Path, max_per_class: int = 50, delay: float = 3.0
         class_dir = dataset_dir / class_slug
         class_dir.mkdir(parents=True, exist_ok=True)
         query = build_query(make, model)
+
+        before_dirs = {p.name for p in dataset_dir.iterdir() if p.is_dir()}
+
         print(f"  [{idx + 1}/{n_classes}] {make} {model} ...", end=" ", flush=True)
         try:
             bing_dl.download(
@@ -182,22 +185,28 @@ def download_bing(dataset_dir: Path, max_per_class: int = 50, delay: float = 3.0
                 force_replace=False,
                 timeout=15,
             )
-            bing_output = dataset_dir / query.replace(" ", "_").replace('"', "")
-            if bing_output.exists() and bing_output != class_dir:
-                for img in bing_output.glob("*"):
-                    dst = class_dir / img.name
-                    if not dst.exists():
-                        img.rename(dst)
-                try:
-                    for leftover in bing_output.glob("*"):
-                        leftover.unlink()
-                    bing_output.rmdir()
-                except Exception:
-                    pass
-            count = len(list(class_dir.glob("*")))
-            print(f"{count} downloaded")
         except Exception as e:
-            print(f"ERROR: {e}")
+            print(f"DOWNLOAD ERROR: {e}")
+            return
+
+        after_dirs = {p.name for p in dataset_dir.iterdir() if p.is_dir()}
+        new_dirs = after_dirs - before_dirs - {class_slug}
+
+        for new_dir_name in new_dirs:
+            new_dir = dataset_dir / new_dir_name
+            for img in new_dir.glob("*"):
+                dst = class_dir / img.name
+                if not dst.exists():
+                    img.rename(dst)
+            try:
+                for leftover in new_dir.glob("*"):
+                    leftover.unlink()
+                new_dir.rmdir()
+            except Exception:
+                pass
+
+        count = len(list(class_dir.glob("*")))
+        print(f"{count} downloaded")
         time.sleep(delay * random.uniform(0.8, 1.2))
 
     infos = [(i, make, model) for i, (make, model) in enumerate(CARS)]
