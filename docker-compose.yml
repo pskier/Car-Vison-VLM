@@ -71,6 +71,8 @@ services:
       - "9000:9000"
     environment:
       REDIS_URL: redis://redis:6379/0
+    volumes:
+      - ./services/ai-engine/training/weights:/app/training/weights
     depends_on:
       redis:
         condition: service_healthy

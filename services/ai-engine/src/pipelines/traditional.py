@@ -22,7 +22,7 @@ class TraditionalPipeline:
         self.idx_to_car = self._build_class_map()
 
     def _load_finetuned_weights(self):
-        weights_dir = Path(__file__).resolve().parents[1] / "training" / "weights"
+        weights_dir = Path(__file__).resolve().parents[2] / "training" / "weights"
         weights_path = weights_dir / "efficientnetv2_l_cars.pth"
 
         if not weights_path.exists():
