@@ -13,6 +13,7 @@ from typing import Any
 import httpx
 import matplotlib.pyplot as plt
 import numpy as np
+from sklearn.metrics import confusion_matrix, f1_score, matthews_corrcoef
 
 BACKEND_URL = os.getenv("BACKEND_URL", "http://localhost:8000")
 DATASET_DIR = Path(__file__).parent / "test_images" / "front"
@@ -53,14 +54,9 @@ PIPELINE_CONFIGS: dict[str, dict] = {
         "color": COLORS[2],
         "task_key": "qwen_vl_task_id",
     },
-    "traditional_ft": {
-        "label": "Tradycyjny\n(fine-tuned)",
-        "color": COLORS[3],
-        "task_key": "traditional_ft_task_id",
-    },
 }
 
-DEFAULT_PIPELINES = ["traditional", "multimodal"]
+DEFAULT_PIPELINES = ["traditional", "multimodal", "qwen_vl"]
 
 
 def normalize(s: str) -> str:
@@ -134,6 +130,24 @@ def resolve_make(raw: str) -> str:
     return MAKE_ALIASES.get(cleaned, cleaned)
 
 
+def _safe_f1(y_true: list[str], y_pred: list[str], average: str) -> float:
+    if not y_true:
+        return 0.0
+    try:
+        return float(f1_score(y_true, y_pred, average=average, zero_division=0))
+    except ValueError:
+        return 0.0
+
+
+def _safe_mcc(y_true: list[str], y_pred: list[str]) -> float:
+    if len(set(y_true)) < 2:
+        return 0.0
+    try:
+        return float(matthews_corrcoef(y_true, y_pred))
+    except ValueError:
+        return 0.0
+
+
 def evaluate(ground_truth: list[dict], all_results: dict[str, dict], pipelines: list[str]) -> dict:
     metrics: dict[str, Any] = {}
 
@@ -146,6 +160,10 @@ def evaluate(ground_truth: list[dict], all_results: dict[str, dict], pipelines: 
         inference_times = []
         vram_peaks = []
         errors_by_image: list[dict] = []
+        y_true_make: list[str] = []
+        y_pred_make: list[str] = []
+        y_true_full: list[str] = []
+        y_pred_full: list[str] = []
 
         for row in ground_truth:
             filename = row["filename"]
@@ -162,6 +180,12 @@ def evaluate(ground_truth: list[dict], all_results: dict[str, dict], pipelines: 
             total += 1
             pred_make = resolve_make(result.get("make", ""))
             pred_model = normalize(result.get("model", ""))
+            pred_model_key = f"{pred_make}_{pred_model}"
+
+            y_true_make.append(true_make)
+            y_pred_make.append(pred_make)
+            y_true_full.append(model_key)
+            y_pred_full.append(pred_model_key)
 
             per_make[true_make]["total"] += 1
             per_model[model_key]["total"] += 1
@@ -192,14 +216,35 @@ def evaluate(ground_truth: list[dict], all_results: dict[str, dict], pipelines: 
         avg_time = sum(inference_times) / len(inference_times) if inference_times else 0
         avg_vram = sum(vram_peaks) / len(vram_peaks) if vram_peaks else 0
 
+        make_labels = sorted(set(y_true_make) | set(y_pred_make))
+        full_labels = sorted(set(y_true_full) | set(y_pred_full))
+
         metrics[pipe] = {
             "total_images": total,
             "make_accuracy": round(make_acc, 4),
             "full_accuracy": round(full_acc, 4),
+            "make_f1_macro": round(_safe_f1(y_true_make, y_pred_make, "macro"), 4),
+            "make_f1_weighted": round(_safe_f1(y_true_make, y_pred_make, "weighted"), 4),
+            "make_mcc": round(_safe_mcc(y_true_make, y_pred_make), 4),
+            "full_f1_macro": round(_safe_f1(y_true_full, y_pred_full, "macro"), 4),
+            "full_f1_weighted": round(_safe_f1(y_true_full, y_pred_full, "weighted"), 4),
+            "full_mcc": round(_safe_mcc(y_true_full, y_pred_full), 4),
             "avg_inference_time_ms": round(avg_time, 2),
             "avg_vram_peak_mb": round(avg_vram, 2),
             "per_make": {k: round(v["correct"] / v["total"], 4) for k, v in per_make.items()},
             "per_model": {k: round(v["correct"] / v["total"], 4) for k, v in per_model.items()},
+            "confusion_make": (
+                confusion_matrix(y_true_make, y_pred_make, labels=make_labels).tolist()
+                if y_true_make
+                else []
+            ),
+            "confusion_make_labels": make_labels,
+            "confusion_full": (
+                confusion_matrix(y_true_full, y_pred_full, labels=full_labels).tolist()
+                if y_true_full
+                else []
+            ),
+            "confusion_full_labels": full_labels,
             "error_details": errors_by_image,
         }
 
@@ -347,6 +392,62 @@ def generate_charts(metrics: dict, pipelines: list[str], reports_dir: Path):
     print("  Wszystkie wykresy wygenerowane.")
 
 
+def _plot_confusion_matrix(cm, labels: list[str], title: str, path: Path):
+    n = len(labels)
+    figsize = max(6, n * 0.35)
+    _, ax = plt.subplots(figsize=(figsize, figsize))
+    im = ax.imshow(cm, cmap="Blues", interpolation="nearest")
+    ax.set_xticks(range(n))
+    ax.set_yticks(range(n))
+    fontsize = 6 if n <= 30 else 3
+    ax.set_xticklabels(labels, rotation=90, fontsize=fontsize)
+    ax.set_yticklabels(labels, fontsize=fontsize)
+    ax.set_xlabel("Predykcja")
+    ax.set_ylabel("Prawda")
+    ax.set_title(title)
+    plt.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
+    plt.tight_layout()
+    plt.savefig(path, dpi=150)
+    plt.close()
+
+
+def save_confusion_matrices(metrics: dict, pipelines: list[str], reports_dir: Path):
+    for pipe in pipelines:
+        m = metrics[pipe]
+        make_labels = m["confusion_make_labels"]
+        full_labels = m["confusion_full_labels"]
+        label = PIPELINE_CONFIGS[pipe]["label"].replace("\n", " ")
+
+        if make_labels:
+            _plot_confusion_matrix(
+                m["confusion_make"],
+                make_labels,
+                f"Macierz pomylek - marka ({label})",
+                reports_dir / f"{pipe}_confusion_make.png",
+            )
+        if full_labels:
+            _plot_confusion_matrix(
+                m["confusion_full"],
+                full_labels,
+                f"Macierz pomylek - marka+model ({label})",
+                reports_dir / f"{pipe}_confusion_full.png",
+            )
+
+        for kind, labels, cm in [
+            ("make", make_labels, m["confusion_make"]),
+            ("full", full_labels, m["confusion_full"]),
+        ]:
+            if not labels:
+                continue
+            csv_path = reports_dir / f"{pipe}_confusion_{kind}.csv"
+            with open(csv_path, "w", newline="", encoding="utf-8") as f:
+                writer = csv.writer(f)
+                writer.writerow(["", *labels])
+                for row_label, row in zip(labels, cm, strict=True):
+                    writer.writerow([row_label, *row])
+        print(f"  Zapisano macierze pomylek dla: {pipe}")
+
+
 def save_results(results: dict, metrics: dict, pipelines: list[str], reports_dir: Path):
     gt = load_ground_truth(CSV_PATH)
 
@@ -384,10 +485,17 @@ def save_results(results: dict, metrics: dict, pipelines: list[str], reports_dir
         "total_images": metrics[pipelines[0]]["total_images"],
         "dataset": "front_test.csv",
     }
-    # Remove error_details before saving (they're large, keep per-model only)
+    # Remove error_details and confusion matrices before saving (they're large)
+    exclude_keys = {
+        "error_details",
+        "confusion_make",
+        "confusion_full",
+        "confusion_make_labels",
+        "confusion_full_labels",
+    }
     clean_metrics = {}
     for p, m in metrics.items():
-        clean_metrics[p] = {k: v for k, v in m.items() if k != "error_details"}
+        clean_metrics[p] = {k: v for k, v in m.items() if k not in exclude_keys}
     clean_metrics["_meta"] = meta
     with open(json_path, "w", encoding="utf-8") as f:
         json.dump(clean_metrics, f, indent=2, ensure_ascii=False)
@@ -402,7 +510,7 @@ def parse_args():
         nargs="+",
         choices=list(PIPELINE_CONFIGS.keys()),
         default=DEFAULT_PIPELINES,
-        help="Pipeline'y do uruchomienia (domyslnie: traditional, multimodal)",
+        help="Pipeline'y do uruchomienia (domyslnie: traditional, multimodal, qwen_vl)",
     )
     parser.add_argument(
         "--backend-url",
@@ -468,12 +576,23 @@ def main():
         print(f"     Zdjecia: {m['total_images']}")
         print(f"     Accuracy (marka):       {m['make_accuracy'] * 100:.1f}%")
         print(f"     Accuracy (marka+model): {m['full_accuracy'] * 100:.1f}%")
+        print(
+            f"     F1 (marka):             {m['make_f1_macro']:.3f} macro / {m['make_f1_weighted']:.3f} weighted"
+        )
+        print(f"     MCC (marka):            {m['make_mcc']:.3f}")
+        print(
+            f"     F1 (marka+model):       {m['full_f1_macro']:.3f} macro / {m['full_f1_weighted']:.3f} weighted"
+        )
+        print(f"     MCC (marka+model):      {m['full_mcc']:.3f}")
         print(f"     Sredni czas:            {m['avg_inference_time_ms']:.0f} ms")
         print(f"     Srednie VRAM:           {m['avg_vram_peak_mb']:.0f} MB")
         print()
 
     print("  Generowanie wykresow...")
     generate_charts(metrics, pipelines, reports_dir)
+
+    print("  Generowanie macierzy pomylek...")
+    save_confusion_matrices(metrics, pipelines, reports_dir)
 
     print("  Zapis wynikow...")
     save_results(all_results, metrics, pipelines, reports_dir)

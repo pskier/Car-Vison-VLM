@@ -50,7 +50,7 @@ class QwenVLPipeline:
             max_pixels=1280 * 28 * 28,
         )
 
-    def _ask(self, image: Image.Image, prompt: str) -> str:
+    def _ask(self, image: Image.Image, prompt: str) -> tuple[str, float]:
         messages = [
             {
                 "role": "user",
@@ -74,20 +74,31 @@ class QwenVLPipeline:
         ).to(self.device)
 
         with torch.no_grad():
-            generated_ids = self.model.generate(
+            out = self.model.generate(
                 **inputs,
                 max_new_tokens=256,
                 do_sample=False,
                 temperature=None,
+                output_scores=True,
+                return_dict_in_generate=True,
             )
 
         input_len = len(inputs.input_ids[0])
-        generated_ids = generated_ids[0][input_len:]
+        generated_ids = out.sequences[0][input_len:]
         output = self.processor.decode(generated_ids, skip_special_tokens=True)
-        return clean_response(output)
+        confidence = self._generation_confidence(out.scores, generated_ids)
+        return clean_response(output), confidence
+
+    def _generation_confidence(self, scores, generated_ids) -> float:
+        if not scores:
+            return 0.0
+        probs = []
+        for score, token_id in zip(scores, generated_ids, strict=False):
+            probs.append(torch.softmax(score[0], dim=0)[token_id].item())
+        return sum(probs) / len(probs) if probs else 0.0
 
     def predict(self, image: Image.Image):
-        answer = self._ask(image, PROMPT_V3)
+        answer, confidence = self._ask(image, PROMPT_V3)
 
         print("\n--- SUROWA ODPOWIEDŹ QWEN2.5-VL ---")
         print(answer)
@@ -101,5 +112,4 @@ class QwenVLPipeline:
             return "unknown", "unknown", 0.0
 
         model = normalize_model(model, brand)
-        confidence = 0.0 if brand == "unknown" else 1.0
         return brand, model, confidence

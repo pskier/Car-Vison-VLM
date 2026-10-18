@@ -7,42 +7,46 @@ from PIL import Image
 
 BACKEND_URL = os.getenv("BACKEND_URL", "http://localhost:8000")
 
+PIPELINES = [
+    ("traditional", "Pipeline tradycyjny\n(YOLO + CNN)"),
+    ("multimodal", "Pipeline multimodalny\n(Moondream2)"),
+    ("qwen_vl", "Pipeline VLM\n(Qwen2.5-VL)"),
+]
+
 
 def main():
     st.set_page_config(page_title="Car Vision VLM", layout="wide")
     st.title("System rozpoznawania pojazdów")
-    st.markdown("Porównanie pipeline'u tradycyjnego (YOLO + CNN) z multimodalnym (VLM)")
+    st.markdown(
+        "Porównanie pipeline'ów: tradycyjny (YOLO + CNN), multimodalny (Moondream2) i VLM (Qwen2.5-VL)"
+    )
 
     uploaded = st.file_uploader("Wgraj zdjęcie samochodu", type=["jpg", "jpeg", "png"])
 
     if uploaded is not None:
-        col1, col2 = st.columns([1, 1])
+        col1, col2 = st.columns([1, 2])
         with col1:
             img = Image.open(uploaded)
             st.image(img, caption="Wgrane zdjęcie", use_container_width=True)
 
         with col2:
-            with st.spinner("Przetwarzanie przez oba pipeline'y..."):
+            with st.spinner("Przetwarzanie przez wszystkie pipeline'y..."):
                 files = {"file": (uploaded.name, uploaded.getvalue(), uploaded.type)}
                 resp = httpx.post(f"{BACKEND_URL}/predict", files=files, timeout=30)
                 data = resp.json()
 
             st.success(f"Request ID: {data['request_id']}")
-            st.info(f"Traditional task: {data['traditional_task_id']}")
-            st.info(f"Multimodal task: {data['multimodal_task_id']}")
 
-            trad_id = data["traditional_task_id"]
-            multi_id = data["multimodal_task_id"]
+            results: dict[str, dict] = {}
+            for key, _label in PIPELINES:
+                task_id = data.get(f"{key}_task_id")
+                results[key] = _poll_results(task_id) if task_id else {"error": "brak task_id"}
 
-            r1, r2 = _poll_results(trad_id), _poll_results(multi_id)
-
-            col_a, col_b = st.columns(2)
-            with col_a:
-                st.subheader("Pipeline tradycyjny")
-                _display_result(r1)
-            with col_b:
-                st.subheader("Pipeline multimodalny")
-                _display_result(r2)
+            cols = st.columns(len(PIPELINES))
+            for (key, label), col in zip(PIPELINES, cols, strict=True):
+                with col:
+                    st.subheader(label)
+                    _display_result(results[key])
 
 
 def _poll_results(task_id: str, max_attempts=30, delay=1):

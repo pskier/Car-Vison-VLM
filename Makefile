@@ -18,6 +18,7 @@ install:
 	pip install -r services/backend-api/requirements.txt
 	pip install -r services/frontend/requirements.txt
 	pip install -r services/scraper-service/requirements.txt
+	pip install -r tests/requirements.txt
 	pip install ruff mypy pytest pytest-cov pytest-asyncio httpx
 
 lint:

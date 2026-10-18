@@ -16,9 +16,9 @@ with open(csv_path, encoding="utf-8") as f:
 for row in rows:
     fname = row["filename"]
     print(f"\n{fname} (GT: {row['make']} {row['model']})")
-    result = predict_image(fname)
+    result = predict_image(fname, ["traditional", "multimodal", "qwen_vl"])
     if result:
-        for pipe in ["traditional", "multimodal"]:
+        for pipe in ["traditional", "multimodal", "qwen_vl"]:
             r = result.get(pipe) or {}
             print(
                 f"  {pipe}: make={r.get('make', '?')} "

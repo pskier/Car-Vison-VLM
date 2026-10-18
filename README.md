@@ -57,13 +57,18 @@ automatyczne scrapowanie ofert z Otomoto dla rozpoznanych pojazdów.
 
 ### Pipeline tradycyjny (YOLO + CNN)
 1. **Detekcja**: YOLOv10x — wykrywa obiekty klasy `car` na zdjęciu
-2. **Klasyfikacja**: EfficientNetV2-L (`tf_efficientnetv2_l`) — 65 klas (marka + model)
+2. **Klasyfikacja**: EfficientNetV2-L (`tf_efficientnetv2_l`) — 66 klas (marka + model)
 3. **Mapowanie**: wynik liczba → para (marka, model) z predefiniowanej mapy
 
-### Pipeline multimodalny (VLM)
+### Pipeline multimodalny (VLM — Moondream2)
 1. Model Moondream2 (1.7B parametrów) przez HuggingFace Transformers
-2. Prompt: "Identify the car brand and model in this image..."
-3. Odpowiedź parsowana regexem: `Brand: <brand>, Model: <model>, Confidence: <0-1>`
+2. Prompt: "Analyze this car image..." (identyfikacja marki i modelu)
+3. Odpowiedź parsowana regexem: `Brand: <brand>`, `Model: <model>`
+
+### Pipeline VLM (Qwen2.5-VL 7B)
+1. Model `Qwen/Qwen2.5-VL-7B-Instruct` (4-bit kwantyzacja)
+2. Ten sam prompt co Moondream2
+3. Odpowiedź parsowana regexem; pewność wyliczana z prawdopodobieństw generowanych tokenów
 
 ---
 
@@ -167,10 +172,19 @@ System umożliwia zbieranie metryk dla obu pipeline'ów:
 
 | Metryka | Opis |
 |---------|------|
-| Accuracy | poprawność rozpoznania marki i modelu |
+| Accuracy | poprawność rozpoznania marki oraz marki+modelu |
+| F1-score | macro oraz weighted (dla marki i dla marki+modelu) |
+| MCC | współczynnik korelacji Matthewsa (marka oraz marka+model) |
+| Macierz pomyłek | dla marki oraz marki+modelu (PNG + CSV) |
 | Inference time | czas inferencji w ms |
 | VRAM peak | szczytowe użycie pamięci GPU w MB |
 | Confidence | pewność predykcji (0-1) |
+
+### Pewność predykcji (confidence)
+
+- **Pipeline tradycyjny**: `confidence` = prawdopodobieństwo softmax (0–1), porównywalne między klasami.
+- **Qwen2.5-VL**: `confidence` = średnie prawdopodobieństwo generowanych tokenów (0–1).
+- **Moondream2**: API `answer_question` nie zwraca prawdopodobieństw, dlatego `confidence` jest binarna (0/1). W analizie porównawczej pewność Moondream2 traktowana jest jako orientacyjna, a nie kalibrowana.
 
 Wyniki zapisywane są do PostgreSQL w tabeli `research_metrics` do późniejszej analizy.
 
