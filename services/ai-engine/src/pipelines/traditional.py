@@ -13,7 +13,7 @@ class TraditionalPipeline:
         self.classifier = timm.create_model(
             "tf_efficientnetv2_l",
             pretrained=True,
-            num_classes=65,
+            num_classes=66,
         )
 
         self._load_finetuned_weights()
@@ -130,5 +130,5 @@ class TraditionalPipeline:
             probs = torch.softmax(logits, dim=1)
             confidence, idx = probs.max(1)
 
-        make, model = self.idx_to_car.get(idx.item(), ("unknown", "unknown"))
+        make, model = self.idx_to_car.get(int(idx.item()), ("unknown", "unknown"))
         return make, model, confidence.item(), bbox

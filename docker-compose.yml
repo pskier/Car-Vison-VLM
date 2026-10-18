@@ -39,6 +39,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      ai-engine:
+        condition: service_healthy
 
   celery-worker:
     build:
@@ -52,6 +54,8 @@ services:
       redis:
         condition: service_healthy
       postgres:
+        condition: service_healthy
+      ai-engine:
         condition: service_healthy
 
   frontend:
@@ -76,6 +80,12 @@ services:
     depends_on:
       redis:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9000/health || exit 1"]
+      interval: 15s
+      timeout: 30s
+      retries: 20
+      start_period: 300s
 
   scraper-service:
     build:

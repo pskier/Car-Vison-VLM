@@ -56,7 +56,7 @@ class OtomotoScraper:
             )
 
             for page_num in range(1, max_pages + 1):
-                url = f"{self.base_url}/{make}/{model}?page={page_num}"
+                url = f"{self.base_url}/{make_slug}/{model_slug}?page={page_num}"
                 try:
                     await page.goto(url, wait_until="networkidle", timeout=30000)
                     await asyncio.sleep(random.uniform(2, 4))
@@ -106,17 +106,22 @@ async def process_queue():
     scraper = OtomotoScraper()
 
     while True:
-        msg = r.blpop("scraper:queue", timeout=30)
+        try:
+            msg = r.blpop("scraper:queue", timeout=30)
+        except Exception:
+            await asyncio.sleep(5)
+            continue
+
         if msg is None:
             await asyncio.sleep(5)
             continue
 
         task = json.loads(msg[1])
         make = task.get("make", "unknown")
-        model = task.get("model", "unknown")
+        car_model = task.get("model", "unknown")
         prediction_id = task.get("prediction_id")
 
-        listings = await scraper.search(make, model)
+        listings = await scraper.search(make, car_model)
         result = {
             "prediction_id": prediction_id,
             "listings": listings[:10],

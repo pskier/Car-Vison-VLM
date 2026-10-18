@@ -10,7 +10,7 @@ BEST_WEIGHTS = WEIGHTS_DIR / "efficientnetv2_l_cars.pth"
 
 # Model
 MODEL_NAME = "tf_efficientnetv2_l"
-NUM_CLASSES = 65
+NUM_CLASSES = 66
 IMAGE_SIZE = 384
 
 # Training
