@@ -84,4 +84,4 @@ def clean_response(text: str) -> str:
     text = re.sub(r"\*+", "", text)
     text = re.sub(r"#+", "", text)
     text = re.sub(r"[^\S\r\n]+", " ", text)
-    return text
+    return text.strip()

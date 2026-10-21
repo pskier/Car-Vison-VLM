@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 from celery import Celery
 
 from src.config import settings
@@ -16,6 +18,12 @@ celery_app.conf.update(
     task_track_started=True,
     task_acks_late=True,
     worker_prefetch_multiplier=1,
+    beat_schedule={
+        "drain-scraper-results": {
+            "task": "drain_scraper_results",
+            "schedule": timedelta(seconds=15),
+        },
+    },
 )
 
 celery_app.autodiscover_tasks(["src"])

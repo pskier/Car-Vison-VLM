@@ -159,6 +159,7 @@ def evaluate(ground_truth: list[dict], all_results: dict[str, dict], pipelines: 
         per_model = defaultdict(lambda: {"correct": 0, "total": 0})
         inference_times = []
         vram_peaks = []
+        confidences = []
         errors_by_image: list[dict] = []
         y_true_make: list[str] = []
         y_pred_make: list[str] = []
@@ -210,6 +211,7 @@ def evaluate(ground_truth: list[dict], all_results: dict[str, dict], pipelines: 
 
             inference_times.append(result.get("inference_time_ms", 0))
             vram_peaks.append(result.get("vram_peak_mb", 0))
+            confidences.append(result.get("confidence", 0.0))
 
         make_acc = correct_make / total if total else 0
         full_acc = correct_full / total if total else 0
@@ -245,6 +247,7 @@ def evaluate(ground_truth: list[dict], all_results: dict[str, dict], pipelines: 
                 else []
             ),
             "confusion_full_labels": full_labels,
+            "confidences": confidences,
             "error_details": errors_by_image,
         }
 
@@ -331,6 +334,42 @@ def generate_charts(metrics: dict, pipelines: list[str], reports_dir: Path):
     plt.savefig(reports_dir / "vram_comparison.png", dpi=150)
     plt.close()
     print("  Zapisano: vram_comparison.png")
+
+    # Chart: F1-score i MCC
+    _, ax = plt.subplots(figsize=(max(8, n * 3), 5))
+    x = np.arange(n)
+    width = 0.18
+    make_f1 = [metrics[p]["make_f1_macro"] for p in pipelines]
+    full_f1 = [metrics[p]["full_f1_macro"] for p in pipelines]
+    make_mcc = [metrics[p]["make_mcc"] for p in pipelines]
+    full_mcc = [metrics[p]["full_mcc"] for p in pipelines]
+    ax.bar(x - 1.5 * width, make_f1, width, label="F1 makro (marka)", color="#2196F3")
+    ax.bar(x - 0.5 * width, full_f1, width, label="F1 makro (marka+model)", color="#4CAF50")
+    ax.bar(x + 0.5 * width, make_mcc, width, label="MCC (marka)", color="#FF9800")
+    ax.bar(x + 1.5 * width, full_mcc, width, label="MCC (marka+model)", color="#E91E63")
+    ax.set_xticks(x)
+    ax.set_xticklabels(pipe_labels, fontsize=8)
+    ax.set_ylabel("Wartosc")
+    ax.set_title("F1-score i MCC")
+    ax.legend(fontsize=7)
+    ax.set_ylim(0, 1.15)
+    plt.tight_layout()
+    plt.savefig(reports_dir / "f1_mcc_comparison.png", dpi=150)
+    plt.close()
+    print("  Zapisano: f1_mcc_comparison.png")
+
+    # Chart: Rozklad pewnosci predykcji
+    _, axes = plt.subplots(1, n, figsize=(max(12, n * 5), 4), sharey=True, squeeze=False)
+    for j, pipe in enumerate(pipelines):
+        confs = [c for c in metrics[pipe]["confidences"] if c is not None]
+        axes[0][j].hist(confs, bins=20, range=(0, 1), color=pipe_colors[j], alpha=0.8)
+        axes[0][j].set_title(cfg[pipe]["label"].replace("\n", " "))
+        axes[0][j].set_xlabel("Pewnosc")
+    axes[0][0].set_ylabel("Liczba zdjec")
+    plt.tight_layout()
+    plt.savefig(reports_dir / "confidence_distribution.png", dpi=150)
+    plt.close()
+    print("  Zapisano: confidence_distribution.png")
 
     # Chart 4: Per-make accuracy
     all_makes = sorted(set().union(*[set(metrics[p]["per_make"].keys()) for p in pipelines]))
@@ -492,6 +531,7 @@ def save_results(results: dict, metrics: dict, pipelines: list[str], reports_dir
         "confusion_full",
         "confusion_make_labels",
         "confusion_full_labels",
+        "confidences",
     }
     clean_metrics = {}
     for p, m in metrics.items():

@@ -58,6 +58,20 @@ services:
       ai-engine:
         condition: service_healthy
 
+  celery-beat:
+    build:
+      context: ./services/backend-api
+    command: celery -A src.celery_app beat --loglevel=info
+    environment:
+      DATABASE_URL: postgresql+asyncpg://carvision:carvision@postgres:5432/carvision
+      REDIS_URL: redis://redis:6379/0
+      AI_ENGINE_URL: http://ai-engine:9000
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+
   frontend:
     build:
       context: ./services/frontend

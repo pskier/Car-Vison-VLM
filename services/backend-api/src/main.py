@@ -4,10 +4,17 @@ from contextlib import asynccontextmanager
 from celery.result import AsyncResult
 from fastapi import FastAPI, File, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import select
 
 from src.celery_app import celery_app
-from src.database import init_db
-from src.tasks import run_multimodal_pipeline, run_qwen_vl_pipeline, run_traditional_pipeline
+from src.database import async_session, init_db
+from src.models import Listing, Prediction
+from src.tasks import (
+    _image_hash,
+    run_multimodal_pipeline,
+    run_qwen_vl_pipeline,
+    run_traditional_pipeline,
+)
 
 
 @asynccontextmanager
@@ -34,11 +41,13 @@ async def health():
 @app.post("/predict")
 async def predict(file: UploadFile = File(...)):
     image_bytes = await file.read()
-    request_id = str(uuid.uuid4())[:8]
+    request_id = str(uuid.uuid4())
+    image_hash = _image_hash(image_bytes)
+    image_bytes_list = list(image_bytes)
 
-    traditional_task = run_traditional_pipeline.delay(list(image_bytes))
-    multimodal_task = run_multimodal_pipeline.delay(list(image_bytes))
-    qwen_vl_task = run_qwen_vl_pipeline.delay(list(image_bytes))
+    traditional_task = run_traditional_pipeline.delay(image_bytes_list, image_hash, request_id)
+    multimodal_task = run_multimodal_pipeline.delay(image_bytes_list, image_hash, request_id)
+    qwen_vl_task = run_qwen_vl_pipeline.delay(image_bytes_list, image_hash, request_id)
 
     return {
         "request_id": request_id,
@@ -57,3 +66,29 @@ async def get_result(task_id: str):
     if result.successful():
         return {"status": "completed", "result": result.result}
     return {"status": "pending"}
+
+
+@app.get("/listings/{request_id}")
+async def get_listings(request_id: str):
+    async with async_session() as session:
+        stmt = (
+            select(Listing)
+            .join(Prediction, Listing.prediction_id == Prediction.id)
+            .where(Prediction.request_id == request_id)
+        )
+        rows = (await session.execute(stmt)).scalars().all()
+        return {
+            "request_id": request_id,
+            "listings": [
+                {
+                    "source": row.source,
+                    "title": row.title,
+                    "price_pln": row.price_pln,
+                    "year": row.year,
+                    "mileage_km": row.mileage_km,
+                    "fuel_type": row.fuel_type,
+                    "url": row.url,
+                }
+                for row in rows
+            ],
+        }

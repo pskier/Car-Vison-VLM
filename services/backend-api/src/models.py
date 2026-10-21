@@ -1,7 +1,7 @@
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import Column, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, Column, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 
@@ -12,6 +12,7 @@ class Prediction(Base):
     __tablename__ = "predictions"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    request_id = Column(String(64), nullable=False, index=True)
     image_hash = Column(String(64), nullable=False, index=True)
     pipeline_type = Column(String(32), nullable=False)
     predicted_make = Column(String(64))
@@ -21,6 +22,7 @@ class Prediction(Base):
     vram_usage_mb = Column(Float)
     iou_score = Column(Float, nullable=True)
     bbox_coords = Column(Text, nullable=True)
+    is_winner = Column(Boolean, nullable=False, default=False)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
 
     listings = relationship("Listing", back_populates="prediction")

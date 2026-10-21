@@ -24,6 +24,9 @@ def main():
     uploaded = st.file_uploader("Wgraj zdjęcie samochodu", type=["jpg", "jpeg", "png"])
 
     if uploaded is not None:
+        request_id = None
+        results: dict[str, dict] = {}
+
         col1, col2 = st.columns([1, 2])
         with col1:
             img = Image.open(uploaded)
@@ -35,9 +38,9 @@ def main():
                 resp = httpx.post(f"{BACKEND_URL}/predict", files=files, timeout=30)
                 data = resp.json()
 
-            st.success(f"Request ID: {data['request_id']}")
+            request_id = data["request_id"]
+            st.success(f"Request ID: {request_id}")
 
-            results: dict[str, dict] = {}
             for key, _label in PIPELINES:
                 task_id = data.get(f"{key}_task_id")
                 results[key] = _poll_results(task_id) if task_id else {"error": "brak task_id"}
@@ -47,6 +50,56 @@ def main():
                 with col:
                     st.subheader(label)
                     _display_result(results[key])
+
+        if request_id:
+            st.markdown("---")
+            st.subheader("Oferty sprzedaży (Otomoto)")
+            with st.spinner("Szukam ofert (scraper działa w tle)..."):
+                listings = _poll_listings(request_id)
+            _display_listings(listings)
+
+
+def _poll_listings(request_id: str, max_attempts=20, delay=3):
+    for _ in range(max_attempts):
+        try:
+            resp = httpx.get(f"{BACKEND_URL}/listings/{request_id}", timeout=10)
+            data = resp.json()
+            if data.get("listings"):
+                return data["listings"]
+        except Exception:
+            pass
+        time.sleep(delay)
+    return []
+
+
+def _display_listings(listings: list[dict]):
+    if not listings:
+        st.info("Brak ofert — scraper może potrzebować więcej czasu.")
+        return
+
+    for listing in listings:
+        title = listing.get("title", "?")
+        url = listing.get("url")
+        price = listing.get("price_pln")
+        year = listing.get("year")
+        mileage = listing.get("mileage_km")
+        fuel = listing.get("fuel_type")
+
+        parts = []
+        if price:
+            parts.append(f"{price:,} PLN".replace(",", " "))
+        if year:
+            parts.append(str(year))
+        if mileage:
+            parts.append(f"{mileage:,} km".replace(",", " "))
+        if fuel:
+            parts.append(fuel)
+        details = " • ".join(parts)
+
+        if url:
+            st.markdown(f"- [{title}]({url}) — {details}")
+        else:
+            st.markdown(f"- {title} — {details}")
 
 
 def _poll_results(task_id: str, max_attempts=30, delay=1):
