@@ -16,8 +16,8 @@ import numpy as np
 from sklearn.metrics import confusion_matrix, f1_score, matthews_corrcoef
 
 BACKEND_URL = os.getenv("BACKEND_URL", "http://localhost:8000")
-DATASET_DIR = Path(__file__).parent / "test_images" / "front"
-CSV_PATH = DATASET_DIR / "front_test.csv"
+DATASET_DIR = Path(__file__).resolve().parents[1] / "dataset"
+CSV_PATH = DATASET_DIR / "test.csv"
 REPORTS_BASE_DIR = Path(__file__).parent / "reports"
 
 MAKE_ALIASES = {
@@ -73,7 +73,7 @@ def load_ground_truth(csv_path: Path) -> list[dict[str, str]]:
 
 
 def predict_image(filename: str, pipelines: list[str]) -> dict | None:
-    filepath = DATASET_DIR / filename
+    filepath = Path(filename)
     if not filepath.exists():
         print(f"  BRAK pliku: {filename}")
         return None
@@ -487,8 +487,10 @@ def save_confusion_matrices(metrics: dict, pipelines: list[str], reports_dir: Pa
         print(f"  Zapisano macierze pomylek dla: {pipe}")
 
 
-def save_results(results: dict, metrics: dict, pipelines: list[str], reports_dir: Path):
-    gt = load_ground_truth(CSV_PATH)
+def save_results(
+    results: dict, metrics: dict, pipelines: list[str], reports_dir: Path, csv_path: Path
+):
+    gt = load_ground_truth(csv_path)
 
     csv_rows = []
     header = ["filename", "true_make", "true_model"]
@@ -522,7 +524,7 @@ def save_results(results: dict, metrics: dict, pipelines: list[str], reports_dir
         "timestamp": datetime.now(UTC).isoformat(),
         "pipelines": pipelines,
         "total_images": metrics[pipelines[0]]["total_images"],
-        "dataset": "front_test.csv",
+        "dataset": csv_path.name,
     }
     # Remove error_details and confusion matrices before saving (they're large)
     exclude_keys = {
@@ -557,6 +559,11 @@ def parse_args():
         default=os.getenv("BACKEND_URL", "http://localhost:8000"),
         help="URL backendu",
     )
+    parser.add_argument(
+        "--csv",
+        default=str(CSV_PATH),
+        help="Sciezka do pliku CSV z adnotacjami testowymi",
+    )
     return parser.parse_args()
 
 
@@ -564,6 +571,7 @@ def main():
     args = parse_args()
     pipelines = args.pipelines
     backend_url = args.backend_url
+    csv_path = Path(args.csv)
 
     run_name = datetime.now().strftime("%Y%m%d_%H%M%S")
     reports_dir = REPORTS_BASE_DIR / run_name
@@ -575,7 +583,7 @@ def main():
     print(f"  Pipeline'y: {', '.join(pipelines)}")
     print()
 
-    ground_truth = load_ground_truth(CSV_PATH)
+    ground_truth = load_ground_truth(csv_path)
     print(f"  Zdjecia: {len(ground_truth)}")
     print(f"  Backend: {backend_url}")
     print()
@@ -635,7 +643,7 @@ def main():
     save_confusion_matrices(metrics, pipelines, reports_dir)
 
     print("  Zapis wynikow...")
-    save_results(all_results, metrics, pipelines, reports_dir)
+    save_results(all_results, metrics, pipelines, reports_dir, csv_path)
 
     print()
     print("=" * 70)

@@ -14,7 +14,7 @@ PIPELINES = ["traditional", "multimodal", "qwen_vl"]
 
 
 def main():
-    csv_path = Path(__file__).parent / "test_images" / "front" / "front_test.csv"
+    csv_path = Path(__file__).resolve().parents[1] / "dataset" / "test.csv"
     with open(csv_path, encoding="utf-8") as f:
         rows = list(csv.DictReader(f))[:3]
 

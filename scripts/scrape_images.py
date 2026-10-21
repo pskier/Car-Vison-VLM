@@ -199,27 +199,29 @@ def download_ddg(
             time.sleep(delay * 0.2)
             continue
 
-        query = f"{make} {model} car exterior front side view"
-        image_urls = _ddg_search(query, max_results=raw_per_class + 20)
+        queries = [
+            f"{make} {model} car exterior front view",
+            f"{make} {model} car exterior side view",
+            f"{make} {model} car exterior rear view",
+            f"{make} {model} car exterior",
+        ]
 
-        if not image_urls:
-            print(f"  [{idx + 1:2d}/{N_CLASSES}] {make} {model:12s} ... 0 URLs (DDG empty)")
-            time.sleep(delay * 2)
-            continue
-
-        downloaded = 0
-        for url in image_urls:
-            if downloaded >= raw_per_class:
+        total = existing
+        for query in queries:
+            if total >= raw_per_class:
                 break
-            try:
-                dest = class_dir / f"{downloaded + existing:04d}.jpg"
+            image_urls = _ddg_search(query, max_results=raw_per_class + 20)
+            for url in image_urls:
+                if total >= raw_per_class:
+                    break
+                dest = class_dir / f"{total:04d}.jpg"
                 if _download_image(url, dest, client):
-                    downloaded += 1
-            except Exception:
-                continue
+                    total += 1
+            time.sleep(delay * random.uniform(0.7, 1.3))
 
         print(
-            f"  [{idx + 1:2d}/{N_CLASSES}] {make} {model:12s} ... {downloaded} new ({len(list(class_dir.glob('*.jpg')))} total)"
+            f"  [{idx + 1:2d}/{N_CLASSES}] {make} {model:12s} ... "
+            f"{total - existing} new ({total} total)"
         )
         time.sleep(delay * random.uniform(0.7, 1.3))
 
@@ -238,7 +240,7 @@ def download_ddg(
 # ---------------------------------------------------------------------------
 
 
-def validate_clip(images_dir: Path, keep_per_class: int = 35, device: str = "cuda"):
+def validate_clip(images_dir: Path, keep_per_class: int = 75, device: str = "cuda"):
     if not OPEN_CLIP_AVAILABLE:
         print("WARNING: open_clip_torch not installed. Skipping CLIP validation.")
         return
@@ -264,7 +266,7 @@ def validate_clip(images_dir: Path, keep_per_class: int = 35, device: str = "cud
             continue
 
         text_prompts = [
-            f"a photo of a {make} {car_model} car, exterior view, front or side angle",
+            f"a photo of a {make} {car_model} car, exterior view",
             f"a {make} {car_model} vehicle on the street",
             f"{make} {car_model} car",
         ]
@@ -406,11 +408,18 @@ def postprocess(images_dir: Path):
 # ---------------------------------------------------------------------------
 
 
-def generate_csvs(images_dir: Path, output_dir: Path, val_split: float = 0.2, seed: int = 42):
-    print("Phase 4/4: Generating train.csv / val.csv")
+def generate_csvs(
+    images_dir: Path,
+    output_dir: Path,
+    val_split: float = 0.1,
+    test_split: float = 0.2,
+    seed: int = 42,
+):
+    print("Phase 4/4: Generating train.csv / val.csv / test.csv")
     rng = random.Random(seed)
     train_rows = []
     val_rows = []
+    test_rows = []
 
     for label_id, (make, model) in enumerate(CARS):
         class_dir = images_dir / slug(make, model)
@@ -421,18 +430,21 @@ def generate_csvs(images_dir: Path, output_dir: Path, val_split: float = 0.2, se
             continue
         rng.shuffle(images)
         n = len(images)
-        split_idx = max(1, int(n * val_split))
-        if split_idx >= n:
-            split_idx = max(0, n - 1)
-            print(f"  WARNING: {make} {model} has only {n} image(s), no validation split")
-        for img in images[:split_idx]:
+        n_test = max(1, int(n * test_split))
+        n_val = max(1, int(n * val_split))
+        if n_test + n_val >= n:
+            n_test = max(0, n - 1)
+            n_val = 0
+        for img in images[:n_test]:
+            test_rows.append((str(img), make, model, label_id))
+        for img in images[n_test : n_test + n_val]:
             val_rows.append((str(img), make, model, label_id))
-        for img in images[split_idx:]:
+        for img in images[n_test + n_val :]:
             train_rows.append((str(img), make, model, label_id))
 
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    for name, rows in [("train.csv", train_rows), ("val.csv", val_rows)]:
+    for name, rows in [("train.csv", train_rows), ("val.csv", val_rows), ("test.csv", test_rows)]:
         csv_path = output_dir / name
         with open(csv_path, "w", newline="", encoding="utf-8") as f:
             writer = csv.writer(f)
@@ -449,13 +461,14 @@ def generate_csvs(images_dir: Path, output_dir: Path, val_split: float = 0.2, se
 def main():
     parser = argparse.ArgumentParser(description="DDG + CLIP car image dataset builder")
     parser.add_argument("--output", default="dataset", help="Output directory")
-    parser.add_argument("--raw-per-class", type=int, default=80)
-    parser.add_argument("--keep-per-class", type=int, default=35)
+    parser.add_argument("--raw-per-class", type=int, default=120)
+    parser.add_argument("--keep-per-class", type=int, default=75)
     parser.add_argument("--delay", type=float, default=1.5)
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     parser.add_argument("--skip-ddg", action="store_true", help="Skip DDG download")
     parser.add_argument("--skip-clip", action="store_true", help="Skip CLIP validation")
-    parser.add_argument("--val-split", type=float, default=0.2)
+    parser.add_argument("--val-split", type=float, default=0.1)
+    parser.add_argument("--test-split", type=float, default=0.2)
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
 
@@ -480,7 +493,7 @@ def main():
         validate_clip(images_dir, keep_per_class=args.keep_per_class, device=args.device)
 
     postprocess(images_dir)
-    generate_csvs(images_dir, csv_dir, args.val_split, args.seed)
+    generate_csvs(images_dir, csv_dir, args.val_split, args.test_split, args.seed)
 
     total = sum(
         len(list((images_dir / slug(m, c)).glob("*.jpg")))
