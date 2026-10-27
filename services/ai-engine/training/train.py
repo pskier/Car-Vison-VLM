@@ -1,5 +1,7 @@
 import argparse
 import json
+import time
+from datetime import UTC, datetime
 
 import timm
 import torch
@@ -23,10 +25,11 @@ from config import (
     WARMUP_EPOCHS,
     WEIGHT_DECAY,
 )
-from dataset import CarDataset
 from torch import nn
 from torch.utils.data import DataLoader
 from tqdm import tqdm
+
+from dataset import CarDataset
 
 
 def train_one_epoch(model, loader, criterion, optimizer, scaler, device, epoch, total_epochs):  # noqa: PLR0913
@@ -103,6 +106,9 @@ def main():
     print(f"Classes: {NUM_CLASSES}")
     print()
 
+    started_at = datetime.now(UTC).isoformat()
+    start_time = time.perf_counter()
+
     # Dataset
     train_set = CarDataset(TRAIN_CSV, IMAGES_DIR, image_size=IMAGE_SIZE, is_train=True)
     val_set = CarDataset(VAL_CSV, IMAGES_DIR, image_size=IMAGE_SIZE, is_train=False)
@@ -150,6 +156,7 @@ def main():
 
     best_val_acc = 0.0
     patience_counter = 0
+    history = []
 
     for epoch in range(1, args.epochs + 1):
         if epoch == WARMUP_EPOCHS + 1:
@@ -187,6 +194,17 @@ def main():
             f"LR: {optimizer.param_groups[0]['lr']:.2e}"
         )
 
+        history.append(
+            {
+                "epoch": epoch,
+                "train_loss": round(train_loss, 4),
+                "train_acc": round(train_acc, 4),
+                "val_loss": round(val_loss, 4),
+                "val_acc": round(val_acc, 4),
+                "lr": optimizer.param_groups[0]["lr"],
+            }
+        )
+
         if val_acc > best_val_acc:
             best_val_acc = val_acc
             patience_counter = 0
@@ -205,6 +223,23 @@ def main():
     with open(class_map_path, "w") as f:
         json.dump(class_map, f, indent=2, ensure_ascii=False)
     print(f"\nClass map saved: {class_map_path}")
+
+    total_elapsed = time.perf_counter() - start_time
+    history_path = BEST_WEIGHTS.parent / "history.json"
+    history_meta = {
+        "model": MODEL_NAME,
+        "num_classes": NUM_CLASSES,
+        "device": str(device),
+        "epochs_run": len(history),
+        "best_val_acc": round(best_val_acc, 4),
+        "started_at": started_at,
+        "finished_at": datetime.now(UTC).isoformat(),
+        "total_time_seconds": round(total_elapsed, 2),
+    }
+    with open(history_path, "w") as f:
+        json.dump({"meta": history_meta, "history": history}, f, indent=2, ensure_ascii=False)
+    print(f"History saved: {history_path}")
+    print(f"Total training time: {total_elapsed / 60:.1f} min")
 
     print(f"\nTraining complete. Best val accuracy: {best_val_acc:.4f}")
     print(f"Weights saved: {BEST_WEIGHTS}")

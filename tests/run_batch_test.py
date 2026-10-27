@@ -511,12 +511,12 @@ def save_results(
             ]
         csv_rows.append(row_data)
 
-    csv_path = reports_dir / "results.csv"
-    with open(csv_path, "w", newline="", encoding="utf-8") as f:
+    results_csv_path = reports_dir / "results.csv"
+    with open(results_csv_path, "w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
         writer.writerow(header)
         writer.writerows(csv_rows)
-    print(f"  Zapisano: {csv_path}")
+    print(f"  Zapisano: {results_csv_path}")
 
     json_path = reports_dir / "summary.json"
     meta = {
