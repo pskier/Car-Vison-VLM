@@ -51,12 +51,12 @@ MODEL_SLUGS = {
         "x6": "x6",
     },
     "mercedes-benz": {
-        "a-class": "klasa-a",
-        "c-class": "klasa-c",
-        "e-class": "klasa-e",
-        "s-class": "klasa-s",
-        "glc": "glc",
-        "gle": "gle",
+        "a-class": "a-klasa",
+        "c-class": "c-klasa",
+        "e-class": "e-klasa",
+        "s-class": "s-klasa",
+        "glc": "glc-klasa",
+        "gle": "gle-klasa",
     },
     "volkswagen": {
         "golf": "golf",
