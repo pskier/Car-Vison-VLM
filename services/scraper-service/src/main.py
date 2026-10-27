@@ -168,12 +168,12 @@ class OtomotoScraper:
             for page_num in range(1, max_pages + 1):
                 url = f"{self.base_url}/{make_slug}/{model_slug}?page={page_num}"
                 try:
-                    await page.goto(url, wait_until="networkidle", timeout=30000)
-                    await asyncio.sleep(random.uniform(2, 4))
+                    await page.goto(url, wait_until="domcontentloaded", timeout=30000)
+                    await asyncio.sleep(random.uniform(1, 2))
                     await page.evaluate(
                         "window.scrollTo({top: document.body.scrollHeight, behavior: 'smooth'})"
                     )
-                    await asyncio.sleep(1)
+                    await asyncio.sleep(0.5)
 
                     items = await page.query_selector_all("article")
                     for item in items:

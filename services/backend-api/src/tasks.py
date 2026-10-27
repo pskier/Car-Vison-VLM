@@ -2,9 +2,11 @@ import base64
 import hashlib
 import json
 import uuid
+from datetime import UTC, datetime
 
 import httpx
 import redis as redis_lib
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from src.celery_app import celery_app
 from src.config import settings
@@ -12,6 +14,7 @@ from src.database import sync_session_factory
 from src.models import Listing, Prediction
 
 PIPELINES = ("traditional", "multimodal", "qwen_vl")
+PIPELINE_PRIORITY = ("qwen_vl", "traditional", "multimodal")
 
 
 def _image_hash(image_bytes: bytes) -> str:
@@ -46,6 +49,15 @@ def _save_prediction(request_id: str, image_hash: str, pipeline: str, result: di
         session.close()
 
 
+def _pick_winner(preds: list[Prediction]) -> Prediction | None:
+    for pipeline_type in PIPELINE_PRIORITY:
+        for pred in preds:
+            make = pred.predicted_make
+            if pred.pipeline_type == pipeline_type and make and make.lower() != "unknown":
+                return pred
+    return None
+
+
 def _aggregate_and_dispatch(request_id: str) -> None:
     session = sync_session_factory()
     try:
@@ -53,7 +65,10 @@ def _aggregate_and_dispatch(request_id: str) -> None:
         if len(preds) < len(PIPELINES):
             return
 
-        winner = max(preds, key=lambda p: p.confidence if p.confidence is not None else -1.0)
+        winner = _pick_winner(preds)
+        if winner is None:
+            return
+
         session.query(Prediction).filter(Prediction.id == winner.id).update({"is_winner": True})
         session.commit()
 
@@ -107,8 +122,10 @@ def drain_scraper_results():
                 continue
 
             for item in payload.get("listings", []):
-                session.add(
-                    Listing(
+                stmt = (
+                    pg_insert(Listing)
+                    .values(
+                        id=uuid.uuid4(),
                         prediction_id=prediction_id,
                         source="otomoto",
                         title=item.get("title"),
@@ -117,8 +134,11 @@ def drain_scraper_results():
                         mileage_km=item.get("mileage_km"),
                         fuel_type=item.get("fuel_type"),
                         url=item.get("url"),
+                        scraped_at=datetime.now(UTC),
                     )
+                    .on_conflict_do_nothing(index_elements=["url"])
                 )
-        session.commit()
+                session.execute(stmt)
+            session.commit()
     finally:
         session.close()
