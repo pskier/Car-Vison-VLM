@@ -1,11 +1,14 @@
 import argparse
 import csv
+import importlib.util
+import json
 import random
 import sys
 import time
 from pathlib import Path
 
 import httpx
+import numpy as np
 import torch
 from PIL import Image
 
@@ -16,93 +19,17 @@ try:
 except ImportError:
     DDG_AVAILABLE = False
 
-try:
-    import open_clip
+OPEN_CLIP_AVAILABLE = importlib.util.find_spec("open_clip") is not None
 
-    OPEN_CLIP_AVAILABLE = True
-except ImportError:
-    OPEN_CLIP_AVAILABLE = False
-
-try:
-    import imagehash
-
-    IMAGEHASH_AVAILABLE = True
-except ImportError:
-    IMAGEHASH_AVAILABLE = False
-
+ROOT = Path(__file__).resolve().parents[1]
+CLASSES_JSON = ROOT / "services" / "ai-engine" / "src" / "classes.json"
+# Jedno źródło prawdy o klasach (kolejność = label_id): services/ai-engine/src/classes.json
 CARS = [
-    ("Audi", "A3"),
-    ("Audi", "A4"),
-    ("Audi", "A5"),
-    ("Audi", "A6"),
-    ("Audi", "A8"),
-    ("Audi", "Q5"),
-    ("Audi", "Q7"),
-    ("Audi", "TT"),
-    ("BMW", "1 Series"),
-    ("BMW", "3 Series"),
-    ("BMW", "5 Series"),
-    ("BMW", "7 Series"),
-    ("BMW", "X3"),
-    ("BMW", "X5"),
-    ("BMW", "X6"),
-    ("Mercedes-Benz", "C-Class"),
-    ("Mercedes-Benz", "E-Class"),
-    ("Mercedes-Benz", "S-Class"),
-    ("Mercedes-Benz", "A-Class"),
-    ("Mercedes-Benz", "GLC"),
-    ("Mercedes-Benz", "GLE"),
-    ("Volkswagen", "Golf"),
-    ("Volkswagen", "Passat"),
-    ("Volkswagen", "Polo"),
-    ("Volkswagen", "Tiguan"),
-    ("Volkswagen", "Touran"),
-    ("Toyota", "Corolla"),
-    ("Toyota", "Camry"),
-    ("Toyota", "RAV4"),
-    ("Toyota", "Yaris"),
-    ("Toyota", "Avensis"),
-    ("Ford", "Focus"),
-    ("Ford", "Fiesta"),
-    ("Ford", "Kuga"),
-    ("Ford", "Mondeo"),
-    ("Ford", "Mustang"),
-    ("Opel", "Astra"),
-    ("Opel", "Corsa"),
-    ("Opel", "Insignia"),
-    ("Opel", "Mokka"),
-    ("Opel", "Zafira"),
-    ("Renault", "Clio"),
-    ("Renault", "Megane"),
-    ("Renault", "Captur"),
-    ("Renault", "Scenic"),
-    ("Renault", "Talisman"),
-    ("Skoda", "Octavia"),
-    ("Skoda", "Superb"),
-    ("Skoda", "Fabia"),
-    ("Skoda", "Kodiaq"),
-    ("Skoda", "Karoq"),
-    ("Hyundai", "i30"),
-    ("Hyundai", "Tucson"),
-    ("Hyundai", "Santa Fe"),
-    ("Hyundai", "Elantra"),
-    ("Hyundai", "Kona"),
-    ("Kia", "Ceed"),
-    ("Kia", "Sportage"),
-    ("Kia", "Sorento"),
-    ("Kia", "Picanto"),
-    ("Kia", "Stonic"),
-    ("Peugeot", "208"),
-    ("Peugeot", "308"),
-    ("Peugeot", "3008"),
-    ("Peugeot", "5008"),
-    ("Peugeot", "508"),
+    (c["make"], c["model"]) for c in json.loads(CLASSES_JSON.read_text(encoding="utf-8"))["classes"]
 ]
 
 N_CLASSES = len(CARS)
 
-CLIP_MODEL_NAME = "ViT-B-32"
-CLIP_PRETRAINED = "laion2b_s34b_b79k"
 CLIP_BATCH_SIZE = 64
 
 
@@ -136,9 +63,7 @@ def _safe_rename(src: Path, dst: Path, retries: int = 3, delay: float = 0.5):
             return
 
 
-# ---------------------------------------------------------------------------
-# Phase 1: DuckDuckGo download
-# ---------------------------------------------------------------------------
+# Faza 1: pobieranie zdjęć (DuckDuckGo)
 
 
 def _download_image(url: str, dest: Path, client: httpx.Client) -> bool:
@@ -235,91 +160,77 @@ def download_ddg(
     print(f"\nDownloaded: {total} total raw images\n")
 
 
-# ---------------------------------------------------------------------------
-# Phase 2: CLIP validation
-# ---------------------------------------------------------------------------
+# Faza 2: weryfikacja etykiet (CLIP)
 
 
-def validate_clip(images_dir: Path, keep_per_class: int = 75, device: str = "cuda"):
+def validate_clip(
+    images_dir: Path,
+    keep_per_class: int = 75,
+    device: str = "cuda",
+    top_k: int = 2,
+    min_prob: float = 0.20,
+):
+    """Konkurencyjna weryfikacja: zdjęcie zostaje, tylko jeśli CLIP, porównując je ze wszystkimi
+    klasami, umieszcza jego etykietę w top-k z prawdopodobieństwem >= min_prob i jest to ujęcie
+    zewnętrzne. Poprzednia wersja porównywała zdjęcie tylko z opisem własnej klasy, więc nie
+    wykrywała zdjęć innych modeli (np. Octavia vs Superb)."""
+    try:
+        from clip_verify import ClipVerifier, is_exterior, label_rank
+    except ImportError:
+        print("WARNING: open_clip_torch / clip_verify niedostępne. Pomijam weryfikację CLIP.")
+        return
     if not OPEN_CLIP_AVAILABLE:
         print("WARNING: open_clip_torch not installed. Skipping CLIP validation.")
         return
 
-    print(f"Phase 2/4: CLIP validation (keep top {keep_per_class}/class)")
-
-    clip_model, _, preprocess = open_clip.create_model_and_transforms(
-        CLIP_MODEL_NAME, pretrained=CLIP_PRETRAINED
+    print(
+        f"Phase 2/4: competitive CLIP verification (top-{top_k}, p>={min_prob}, keep {keep_per_class}/class)"
     )
-    clip_model = clip_model.to(device).eval()
-    tokenizer = open_clip.get_tokenizer(CLIP_MODEL_NAME)
+    verifier = ClipVerifier(device=device)
+    slugs = [slug(m, c) for m, c in verifier.classes]
+    stats = {"kept": 0, "wrong_class": 0, "non_exterior": 0, "over_limit": 0}
 
     for idx, (make, car_model) in enumerate(CARS):
-        class_dir = images_dir / slug(make, car_model)
-        if not class_dir.exists():
+        class_dir = images_dir / slugs[idx]
+        images = sorted(class_dir.glob("*.jpg")) if class_dir.exists() else []
+        if not images:
             continue
-        images = sorted(class_dir.glob("*.jpg"))
-        if len(images) <= keep_per_class:
-            if idx < 3:
-                print(
-                    f"  [{idx + 1:2d}/{N_CLASSES}] {make} {car_model:12s} ... {len(images)} imgs (skip)"
-                )
-            continue
+        emb, ok = verifier.encode_images(images, batch_size=CLIP_BATCH_SIZE)
+        probs = verifier.class_probs(emb)
+        labels = np.full(len(images), idx)
+        rank = label_rank(probs, labels)
+        p_label = probs[:, idx]
+        exterior = is_exterior(verifier.view_probs(emb), verifier.view_names)
 
-        text_prompts = [
-            f"a photo of a {make} {car_model} car, exterior view",
-            f"a {make} {car_model} vehicle on the street",
-            f"{make} {car_model} car",
-        ]
-        text_tokens = tokenizer(text_prompts).to(device)
-
-        scores: list[tuple[float, Path]] = []
-
-        for start in range(0, len(images), CLIP_BATCH_SIZE):
-            batch_paths = images[start : start + CLIP_BATCH_SIZE]
-            batch_imgs = []
-            for p in batch_paths:
-                try:
-                    img = Image.open(p).convert("RGB")
-                    batch_imgs.append(preprocess(img))
-                except Exception:
-                    batch_imgs.append(torch.zeros(3, 224, 224))
-
-            if not batch_imgs:
+        good = ok & (rank < top_k) & (p_label >= min_prob) & exterior
+        order = sorted((i for i in range(len(images)) if good[i]), key=lambda i: -p_label[i])
+        keep = set(order[:keep_per_class])
+        removed_wrong = removed_view = removed_limit = 0
+        for i, path in enumerate(images):
+            if i in keep:
                 continue
-            img_tensor = torch.stack(batch_imgs).to(device)
+            if not exterior[i]:
+                removed_view += 1
+            elif not good[i]:
+                removed_wrong += 1
+            else:
+                removed_limit += 1
+            _safe_unlink(path)
+        stats["kept"] += len(keep)
+        stats["wrong_class"] += removed_wrong
+        stats["non_exterior"] += removed_view
+        stats["over_limit"] += removed_limit
+        print(
+            f"  [{idx + 1:2d}/{N_CLASSES}] {make} {car_model:12s} ... kept {len(keep)} / {len(images)} "
+            f"(inna klasa {removed_wrong}, nie-zewnętrzne {removed_view}, nadmiar {removed_limit})"
+        )
+        if len(keep) < keep_per_class * 0.5:
+            print("      UWAGA: mało zdjęć po weryfikacji - zwiększ --raw-per-class dla tej klasy")
 
-            with torch.no_grad():
-                img_feat = clip_model.encode_image(img_tensor)
-                text_feat = clip_model.encode_text(text_tokens)
-                img_feat = img_feat / img_feat.norm(dim=-1, keepdim=True)
-                text_feat = text_feat / text_feat.norm(dim=-1, keepdim=True)
-                sim = (img_feat @ text_feat.T).mean(dim=1)
-                for j, s in enumerate(sim.cpu().tolist()):
-                    scores.append((s, batch_paths[j]))
-
-        scores.sort(key=lambda x: x[0], reverse=True)
-
-        removed = 0
-        for _, p in scores[keep_per_class:]:
-            _safe_unlink(p)
-            removed += 1
-
-        if idx < 10 or removed > 0:
-            print(
-                f"  [{idx + 1:2d}/{N_CLASSES}] {make} {car_model:12s} ... kept {keep_per_class}, removed {removed}"
-            )
-
-    total = sum(
-        len(list((images_dir / slug(m, c)).glob("*.jpg")))
-        for m, c in CARS
-        if (images_dir / slug(m, c)).exists()
-    )
-    print(f"After CLIP: {total} total images\n")
+    print(f"After CLIP: {stats}\n")
 
 
-# ---------------------------------------------------------------------------
-# Phase 3: Quality + dedup
-# ---------------------------------------------------------------------------
+# Faza 3: jakość i deduplikacja
 
 
 def _filter_quality(dir_path: Path, min_size: int = 300, min_kb: int = 5):
@@ -342,23 +253,45 @@ def _filter_quality(dir_path: Path, min_size: int = 300, min_kb: int = 5):
             _safe_unlink(img_path)
 
 
-def _deduplicate_directory(dir_path: Path, threshold: int = 5):
-    if not IMAGEHASH_AVAILABLE:
+def _deduplicate_global(images_dir: Path):
+    """Duplikaty w całym zbiorze (nie tylko w obrębie klasy), z weryfikacją pikseli.
+
+    Sam pHash daje kolizje na zdjęciach studyjnych (różne auta, białe tło), więc kandydatów z hashy
+    potwierdzamy porównaniem pikseli. Kopie w jednej klasie: zostaje pierwsza. Ten sam obraz
+    w kilku klasach: etykieta jest niepewna, więc usuwamy wszystkie kopie."""
+    from dataset_tools import (
+        class_of,
+        clusters,
+        compute_hashes,
+        duplicate_pairs,
+        is_true_duplicate,
+        list_images,
+        pixel_similarity,
+    )
+
+    paths = list_images(images_dir)
+    if len(paths) < 2:
         return
-    hashes: dict = {}
-    for img_path in sorted(dir_path.glob("*")):
-        if img_path.suffix.lower() not in (".jpg", ".jpeg", ".png", ".webp"):
-            continue
-        try:
-            h = imagehash.phash(Image.open(img_path))
-            for existing_h in list(hashes.keys()):
-                if h - existing_h < threshold:
-                    _safe_unlink(img_path)
-                    break
-            else:
-                hashes[h] = img_path
-        except Exception:
-            _safe_unlink(img_path)
+    h = compute_hashes(paths)
+    verified = []
+    for i, j, dp, dd in duplicate_pairs(h["phash"], h["dhash"], 8, 14):
+        mad, corr = pixel_similarity(paths[i], paths[j])
+        if is_true_duplicate(mad, corr):
+            verified.append((i, j, dp, dd))
+    removed_same = removed_conflict = 0
+    for members in clusters(len(paths), verified).values():
+        classes = {class_of(paths[m]) for m in members}
+        if len(classes) > 1:
+            for m in members:
+                _safe_unlink(paths[m])
+                removed_conflict += 1
+        else:
+            for m in members[1:]:
+                _safe_unlink(paths[m])
+                removed_same += 1
+    print(
+        f"  Duplikaty: usunięto {removed_same} kopii w klasie, {removed_conflict} zdjęć z konfliktem klas"
+    )
 
 
 def _rename_sequential(dir_path: Path):
@@ -383,11 +316,14 @@ def postprocess(images_dir: Path):
             continue
         before = len(list(class_dir.glob("*")))
         _filter_quality(class_dir)
-        _deduplicate_directory(class_dir)
-        _rename_sequential(class_dir)
-        after = len(list(class_dir.glob("*.jpg")))
+        after = len(list(class_dir.glob("*")))
         if before != after:
-            print(f"  {make} {model}: {before} -> {after} ({before - after} removed)")
+            print(f"  {make} {model}: {before} -> {after} ({before - after} usunięto: jakość)")
+    _deduplicate_global(images_dir)
+    for make, model in CARS:
+        class_dir = images_dir / slug(make, model)
+        if class_dir.exists():
+            _rename_sequential(class_dir)
 
     total = 0
     missing = []
@@ -403,9 +339,15 @@ def postprocess(images_dir: Path):
     print()
 
 
-# ---------------------------------------------------------------------------
-# Phase 4: CSVs
-# ---------------------------------------------------------------------------
+# Faza 4: pliki CSV
+
+
+def _rel(path: Path) -> str:
+    """Ścieżka względem korzenia repo (przenośna między komputerami i Dockerem)."""
+    try:
+        return path.resolve().relative_to(ROOT).as_posix()
+    except ValueError:
+        return str(path)
 
 
 def generate_csvs(
@@ -416,6 +358,9 @@ def generate_csvs(
     seed: int = 42,
 ):
     print("Phase 4/4: Generating train.csv / val.csv / test.csv")
+    print(
+        "  UWAGA: podział jest losowy per zdjęcie; po wygenerowaniu uruchom scripts/audit_dataset.py"
+    )
     rng = random.Random(seed)
     train_rows = []
     val_rows = []
@@ -436,11 +381,11 @@ def generate_csvs(
             n_test = max(0, n - 1)
             n_val = 0
         for img in images[:n_test]:
-            test_rows.append((str(img), make, model, label_id))
+            test_rows.append((_rel(img), make, model, label_id))
         for img in images[n_test : n_test + n_val]:
-            val_rows.append((str(img), make, model, label_id))
+            val_rows.append((_rel(img), make, model, label_id))
         for img in images[n_test + n_val :]:
-            train_rows.append((str(img), make, model, label_id))
+            train_rows.append((_rel(img), make, model, label_id))
 
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -453,9 +398,7 @@ def generate_csvs(
         print(f"  Saved: {csv_path} ({len(rows)} rows)")
 
 
-# ---------------------------------------------------------------------------
-# Main
-# ---------------------------------------------------------------------------
+# Uruchomienie
 
 
 def main():
@@ -467,6 +410,8 @@ def main():
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     parser.add_argument("--skip-ddg", action="store_true", help="Skip DDG download")
     parser.add_argument("--skip-clip", action="store_true", help="Skip CLIP validation")
+    parser.add_argument("--clip-top-k", type=int, default=2, help="etykieta musi być w top-k CLIP")
+    parser.add_argument("--clip-min-prob", type=float, default=0.20)
     parser.add_argument("--val-split", type=float, default=0.1)
     parser.add_argument("--test-split", type=float, default=0.2)
     parser.add_argument("--seed", type=int, default=42)
@@ -490,7 +435,13 @@ def main():
         download_ddg(images_dir, raw_per_class=args.raw_per_class, delay=args.delay)
 
     if not args.skip_clip:
-        validate_clip(images_dir, keep_per_class=args.keep_per_class, device=args.device)
+        validate_clip(
+            images_dir,
+            keep_per_class=args.keep_per_class,
+            device=args.device,
+            top_k=args.clip_top_k,
+            min_prob=args.clip_min_prob,
+        )
 
     postprocess(images_dir)
     generate_csvs(images_dir, csv_dir, args.val_split, args.test_split, args.seed)

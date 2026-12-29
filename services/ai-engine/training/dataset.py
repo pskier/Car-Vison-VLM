@@ -1,60 +1,44 @@
+"""Zbiór CNN: ten sam preprocessing co w inferencji (crop YOLO -> kwadrat -> transformacja timm)."""
+
 import csv
 from pathlib import Path
 
 import torch
+from config import CROPS_DIR, ROOT
 from PIL import Image
 from torch.utils.data import Dataset
-from torchvision import transforms
+
+
+def resolve_path(filename: str, use_crops: bool) -> Path:
+    """Ścieżka względna z CSV; przy use_crops podmieniana na wersję przyciętą (make_crops.py)."""
+    rel = Path(filename)
+    if use_crops:
+        try:
+            rel = rel.relative_to("dataset/images")
+        except ValueError:
+            rel = Path(rel.name)
+        return CROPS_DIR / rel
+    return ROOT / rel
 
 
 class CarDataset(Dataset):
-    def __init__(
-        self, csv_path: Path, images_dir: Path, image_size: int = 384, is_train: bool = True
-    ):
-        self.images_dir = Path(images_dir)
-        self.image_size = image_size
-        self.is_train = is_train
-
-        self.samples = []
+    def __init__(self, csv_path: Path, transform, use_crops: bool = True):
+        self.transform = transform
+        self.samples: list[tuple[Path, int]] = []
         with open(csv_path, newline="", encoding="utf-8") as f:
             for row in csv.DictReader(f):
                 self.samples.append(
-                    {
-                        "path": self.images_dir.parent / row["filename"],
-                        "label": int(row["label_id"]),
-                    }
+                    (resolve_path(row["filename"], use_crops), int(row["label_id"]))
                 )
+        missing = [p for p, _ in self.samples if not p.exists()]
+        if missing:
+            hint = " Uruchom training/make_crops.py." if use_crops else ""
+            raise FileNotFoundError(f"Brak {len(missing)} plików (np. {missing[0]}).{hint}")
 
-        if is_train:
-            self.transform = transforms.Compose(
-                [
-                    transforms.Resize((image_size, image_size)),
-                    transforms.RandomHorizontalFlip(p=0.5),
-                    transforms.RandomAffine(degrees=10, translate=(0.05, 0.05), scale=(0.95, 1.05)),
-                    transforms.ColorJitter(brightness=0.2, contrast=0.2, saturation=0.1, hue=0.05),
-                    transforms.ToTensor(),
-                    transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
-                    transforms.RandomErasing(p=0.1),
-                ]
-            )
-        else:
-            self.transform = transforms.Compose(
-                [
-                    transforms.Resize((image_size, image_size)),
-                    transforms.ToTensor(),
-                    transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
-                ]
-            )
-
-    def __len__(self):
+    def __len__(self) -> int:
         return len(self.samples)
 
-    def __getitem__(self, idx):
-        sample = self.samples[idx]
-        try:
-            img = Image.open(sample["path"]).convert("RGB")
-        except Exception:
-            img = Image.new("RGB", (self.image_size, self.image_size), (128, 128, 128))
-        img_tensor = self.transform(img)
-        label = torch.tensor(sample["label"], dtype=torch.long)
-        return img_tensor, label
+    def __getitem__(self, idx: int):
+        path, label = self.samples[idx]
+        img = Image.open(path).convert("RGB")  # uszkodzony plik = jawny błąd, nie szary obraz
+        return self.transform(img), torch.tensor(label, dtype=torch.long)

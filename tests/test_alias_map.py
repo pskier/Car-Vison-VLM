@@ -22,3 +22,7 @@ def test_normalize_model_known():
 
 def test_normalize_model_passthrough():
     assert normalize_model("A3", "audi") == "a3"
+
+
+def test_normalize_make_skoda_diacritic():
+    assert normalize_make("Škoda") == "skoda"

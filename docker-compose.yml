@@ -1,24 +1,28 @@
+x-backend-env: &backend-env
+  DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-carvision}:${POSTGRES_PASSWORD:-carvision}@postgres:5432/${POSTGRES_DB:-carvision}
+  DATABASE_URL_SYNC: postgresql+psycopg2://${POSTGRES_USER:-carvision}:${POSTGRES_PASSWORD:-carvision}@postgres:5432/${POSTGRES_DB:-carvision}
+  REDIS_URL: redis://redis:6379/0
+  AI_ENGINE_URL: http://ai-engine:9000
+  CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8502,http://127.0.0.1:8502}
+  MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-10}
+
 services:
   postgres:
     image: postgres:16-alpine
     environment:
-      POSTGRES_DB: carvision
-      POSTGRES_USER: carvision
-      POSTGRES_PASSWORD: carvision
-    ports:
-      - "5432:5432"
+      POSTGRES_DB: ${POSTGRES_DB:-carvision}
+      POSTGRES_USER: ${POSTGRES_USER:-carvision}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-carvision}
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U carvision"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-carvision}"]
       interval: 5s
       timeout: 5s
       retries: 5
 
   redis:
     image: redis:7-alpine
-    ports:
-      - "6379:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -29,11 +33,8 @@ services:
     build:
       context: ./services/backend-api
     ports:
-      - "8000:8000"
-    environment:
-      DATABASE_URL: postgresql+asyncpg://carvision:carvision@postgres:5432/carvision
-      REDIS_URL: redis://redis:6379/0
-      AI_ENGINE_URL: http://ai-engine:9000
+      - "127.0.0.1:8000:8000"
+    environment: *backend-env
     depends_on:
       postgres:
         condition: service_healthy
@@ -45,11 +46,9 @@ services:
   celery-worker:
     build:
       context: ./services/backend-api
+    # concurrency=1: pipeline'y współdzielą jedno GPU, a pomiary czasu muszą być bez rywalizacji
     command: celery -A src.celery_app worker --loglevel=info --concurrency=1
-    environment:
-      DATABASE_URL: postgresql+asyncpg://carvision:carvision@postgres:5432/carvision
-      REDIS_URL: redis://redis:6379/0
-      AI_ENGINE_URL: http://ai-engine:9000
+    environment: *backend-env
     depends_on:
       redis:
         condition: service_healthy
@@ -62,10 +61,7 @@ services:
     build:
       context: ./services/backend-api
     command: celery -A src.celery_app beat --loglevel=info
-    environment:
-      DATABASE_URL: postgresql+asyncpg://carvision:carvision@postgres:5432/carvision
-      REDIS_URL: redis://redis:6379/0
-      AI_ENGINE_URL: http://ai-engine:9000
+    environment: *backend-env
     depends_on:
       redis:
         condition: service_healthy
@@ -76,7 +72,7 @@ services:
     build:
       context: ./services/frontend
     ports:
-      - "8502:8501"
+      - "127.0.0.1:8502:8501"
     environment:
       BACKEND_URL: http://backend-api:8000
     depends_on:
@@ -86,14 +82,20 @@ services:
     build:
       context: ./services/ai-engine
     ports:
-      - "9000:9000"
+      - "127.0.0.1:9000:9000"
     environment:
-      REDIS_URL: redis://redis:6379/0
+      QWEN_SIZE: ${QWEN_SIZE:-7b}
+      ENABLED_PIPELINES: ${ENABLED_PIPELINES:-}
+      FEWSHOT_K: ${FEWSHOT_K:-3}
+      FEWSHOT_SEED: ${FEWSHOT_SEED:-42}
+      FUZZY_MATCH: ${FUZZY_MATCH:-0}
+      MOONDREAM_REVISION: ${MOONDREAM_REVISION:-}
+      QWEN_REVISION: ${QWEN_REVISION:-}
+      WARMUP: ${WARMUP:-1}
+      MAX_IMAGE_MB: ${MAX_UPLOAD_MB:-10}
     volumes:
       - ./services/ai-engine/training/weights:/app/training/weights
-    depends_on:
-      redis:
-        condition: service_healthy
+      - hf-cache:/root/.cache/huggingface
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://localhost:9000/health || exit 1"]
       interval: 15s
@@ -106,11 +108,11 @@ services:
       context: ./services/scraper-service
     environment:
       REDIS_URL: redis://redis:6379/0
-      BACKEND_URL: http://backend-api:8000
-    restart: always
+    restart: unless-stopped
     depends_on:
       redis:
         condition: service_healthy
 
 volumes:
   postgres-data:
+  hf-cache:

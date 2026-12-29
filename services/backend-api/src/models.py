@@ -1,63 +1,78 @@
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import Boolean, Column, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import (
+    Boolean,
+    Column,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.dialects.postgresql import UUID
-from sqlalchemy.orm import relationship
 
 from src.database import Base
 
 
 class Prediction(Base):
+    """Wynik jednego pipeline'u dla jednego zapytania (także nieudany: status='error')."""
+
     __tablename__ = "predictions"
+    __table_args__ = (
+        UniqueConstraint("request_id", "pipeline_type", name="uq_prediction_request_pipeline"),
+    )
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     request_id = Column(String(64), nullable=False, index=True)
     image_hash = Column(String(64), nullable=False, index=True)
-    pipeline_type = Column(String(32), nullable=False)
+    pipeline_type = Column(String(64), nullable=False)  # identyfikator z rejestru ai-engine
+    status = Column(String(16), nullable=False, default="ok")  # ok | error
+    error_message = Column(Text, nullable=True)
     predicted_make = Column(String(64))
     predicted_model = Column(String(128))
     confidence = Column(Float)
     inference_time_ms = Column(Float)
-    vram_usage_mb = Column(Float)
-    iou_score = Column(Float, nullable=True)
+    vram_model_mb = Column(Float, nullable=True)
+    vram_overhead_mb = Column(Float, nullable=True)
+    vram_usage_mb = Column(Float, nullable=True)  # model + narzut (szacowany szczyt)
+    rank = Column(Integer, nullable=False, default=100)
+    raw_output = Column(Text, nullable=True)
+    parse_ok = Column(Boolean, nullable=True)
+    options = Column(Text, nullable=True)  # JSON (np. fewshot_draw, użyte przykłady)
     bbox_coords = Column(Text, nullable=True)
     is_winner = Column(Boolean, nullable=False, default=False)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
 
-    listings = relationship("Listing", back_populates="prediction")
-
 
 class Listing(Base):
+    """Oferta (unikalna po URL), współdzielona między zapytaniami."""
+
     __tablename__ = "listings"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    prediction_id = Column(UUID(as_uuid=True), ForeignKey("predictions.id"))
     source = Column(String(32), nullable=False)
     title = Column(String(256))
-    price_pln = Column(Integer)
+    price_pln = Column(Integer, nullable=True)
     year = Column(Integer, nullable=True)
     mileage_km = Column(Integer, nullable=True)
     fuel_type = Column(String(32), nullable=True)
-    url = Column(Text, unique=True)
+    gearbox = Column(String(32), nullable=True)
+    image_url = Column(Text, nullable=True)
+    url = Column(Text, unique=True, nullable=False)
     scraped_at = Column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
 
-    prediction = relationship("Prediction", back_populates="listings")
 
+class RequestListing(Base):
+    """Powiązanie zapytania z ofertą - to samo ogłoszenie może należeć do wielu zapytań."""
 
-class ResearchMetric(Base):
-    __tablename__ = "research_metrics"
+    __tablename__ = "request_listings"
+    __table_args__ = (UniqueConstraint("request_id", "listing_id", name="uq_request_listing"),)
 
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    test_batch_id = Column(String(64), nullable=False)
-    pipeline_type = Column(String(32), nullable=False)
-    model_name = Column(String(64))
-    accuracy = Column(Float)
-    precision = Column(Float, nullable=True)
-    recall = Column(Float, nullable=True)
-    f1_score = Column(Float, nullable=True)
-    avg_inference_time_ms = Column(Float)
-    peak_vram_mb = Column(Float)
-    avg_iou = Column(Float, nullable=True)
-    total_images = Column(Integer)
-    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    request_id = Column(String(64), nullable=False, index=True)
+    listing_id = Column(
+        UUID(as_uuid=True), ForeignKey("listings.id", ondelete="CASCADE"), nullable=False
+    )

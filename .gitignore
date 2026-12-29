@@ -2,13 +2,14 @@ __pycache__/
 *.py[cod]
 *.egg-info/
 .env
+!.env.example
 *.pt
 *.pth
 *.bin
 checkpoints/
 model-cache/
 reports/
-test_images/
+tests/test_images/
 dataset/
 training/weights/
 .coverage
@@ -18,3 +19,6 @@ training/weights/
 *.db
 *.sqlite
 .DS_Store
+services/ai-engine/training/weights/
+logs/
+.vscode/

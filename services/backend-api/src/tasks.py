@@ -1,144 +1,203 @@
 import base64
 import hashlib
 import json
+import logging
 import uuid
 from datetime import UTC, datetime
 
 import httpx
 import redis as redis_lib
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from src.celery_app import celery_app
 from src.config import settings
 from src.database import sync_session_factory
-from src.models import Listing, Prediction
+from src.models import Listing, Prediction, RequestListing
+from src.winner import pick_winner
 
-PIPELINES = ("traditional", "multimodal", "qwen_vl")
-PIPELINE_PRIORITY = ("qwen_vl", "traditional", "multimodal")
+log = logging.getLogger(__name__)
+
+RETRYABLE_STATUS = {500, 502, 504}
+MAX_RETRIES = 2
 
 
 def _image_hash(image_bytes: bytes) -> str:
     return hashlib.sha256(image_bytes).hexdigest()[:64]
 
 
-def _call_ai_engine(pipeline: str, image_bytes: list) -> dict:
-    b64 = base64.b64encode(bytes(image_bytes)).decode()
-    payload = {"pipeline": pipeline, "image_base64": b64}
+def _redis() -> "redis_lib.Redis":
+    return redis_lib.from_url(settings.redis_url)
 
-    resp = httpx.post(f"{settings.ai_engine_url}/predict", json=payload, timeout=120.0)
+
+def _call_ai_engine(pipeline: str, image_bytes: bytes, options: dict) -> dict:
+    payload = {
+        "pipeline": pipeline,
+        "image_base64": base64.b64encode(image_bytes).decode(),
+        "options": options,
+    }
+    resp = httpx.post(
+        f"{settings.ai_engine_url}/predict",
+        json=payload,
+        timeout=settings.ai_engine_timeout_seconds,
+    )
     resp.raise_for_status()
     return resp.json()
 
 
-def _save_prediction(request_id: str, image_hash: str, pipeline: str, result: dict) -> None:
-    session = sync_session_factory()
-    try:
-        pred = Prediction(
-            request_id=request_id,
-            image_hash=image_hash,
-            pipeline_type=pipeline,
+def _save_prediction(
+    request_id: str, image_hash: str, pipeline: str, result: dict | None, error: str | None
+) -> None:
+    values: dict = {
+        "id": uuid.uuid4(),
+        "request_id": request_id,
+        "image_hash": image_hash,
+        "pipeline_type": pipeline,
+        "status": "error" if error else "ok",
+        "error_message": error,
+        "created_at": datetime.now(UTC),
+    }
+    if result:
+        values.update(
             predicted_make=result.get("make"),
             predicted_model=result.get("model"),
             confidence=result.get("confidence"),
             inference_time_ms=result.get("inference_time_ms"),
+            vram_model_mb=result.get("vram_model_mb"),
+            vram_overhead_mb=result.get("vram_overhead_mb"),
             vram_usage_mb=result.get("vram_peak_mb"),
+            rank=result.get("rank", 100),
+            raw_output=result.get("raw_output"),
+            parse_ok=result.get("parse_ok"),
+            options=json.dumps(result.get("options") or {}, ensure_ascii=False),
+            bbox_coords=json.dumps(result.get("bbox")) if result.get("bbox") else None,
         )
-        session.add(pred)
+    with sync_session_factory() as session:
+        stmt = (
+            pg_insert(Prediction)
+            .values(**values)
+            .on_conflict_do_nothing(index_elements=["request_id", "pipeline_type"])
+        )
+        session.execute(stmt)
         session.commit()
-    finally:
-        session.close()
-
-
-def _pick_winner(preds: list[Prediction]) -> Prediction | None:
-    for pipeline_type in PIPELINE_PRIORITY:
-        for pred in preds:
-            make = pred.predicted_make
-            if pred.pipeline_type == pipeline_type and make and make.lower() != "unknown":
-                return pred
-    return None
 
 
 def _aggregate_and_dispatch(request_id: str) -> None:
-    session = sync_session_factory()
-    try:
-        preds = session.query(Prediction).filter_by(request_id=request_id).all()
-        if len(preds) < len(PIPELINES):
+    """Gdy wszystkie pipeline'y zakończyły pracę (także błędem), wybiera zwycięzcę i woła scraper."""
+    r = _redis()
+    expected = r.scard(f"req:{request_id}:expected")
+    with sync_session_factory() as session:
+        done = session.scalar(
+            select(func.count()).select_from(Prediction).where(Prediction.request_id == request_id)
+        )
+        if not expected or (done or 0) < expected:
+            return
+        # atomowo: tylko jedno zadanie wysyła zlecenie do scrapera, nawet przy concurrency > 1
+        if not r.set(f"req:{request_id}:dispatched", 1, nx=True, ex=settings.image_ttl_seconds):
             return
 
-        winner = _pick_winner(preds)
+        preds = list(session.scalars(select(Prediction).where(Prediction.request_id == request_id)))
+        winner = pick_winner(preds)
         if winner is None:
             return
-
-        session.query(Prediction).filter(Prediction.id == winner.id).update({"is_winner": True})
+        session.execute(update(Prediction).where(Prediction.id == winner.id).values(is_winner=True))
         session.commit()
+        r.lpush(
+            "scraper:queue",
+            json.dumps(
+                {
+                    "request_id": request_id,
+                    "prediction_id": str(winner.id),
+                    "make": winner.predicted_make,
+                    "model": winner.predicted_model,
+                }
+            ),
+        )
 
-        make = winner.predicted_make
-        model = winner.predicted_model
-        if make and make.lower() != "unknown":
-            redis_lib.from_url(settings.redis_url).lpush(
-                "scraper:queue",
-                json.dumps({"prediction_id": str(winner.id), "make": make, "model": model}),
-            )
-    finally:
-        session.close()
 
+@celery_app.task(bind=True, name="run_pipeline", max_retries=MAX_RETRIES)
+def run_pipeline(
+    self, pipeline_id: str, request_id: str, image_hash: str, options: dict | None = None
+):
+    options = options or {}
+    image = _redis().get(f"img:{request_id}")
+    if image is None:
+        error = "Obraz wygasł w kolejce (TTL) - wyślij zdjęcie ponownie"
+        _save_prediction(request_id, image_hash, pipeline_id, None, error)
+        _aggregate_and_dispatch(request_id)
+        return {"error": error, "pipeline": pipeline_id}
 
-def _run_pipeline(pipeline: str, image_bytes: list, image_hash: str, request_id: str) -> dict:
-    result = _call_ai_engine(pipeline, image_bytes)
-    _save_prediction(request_id, image_hash, pipeline, result)
+    try:
+        result = _call_ai_engine(pipeline_id, image, options)
+    except (httpx.TransportError, httpx.HTTPStatusError) as exc:
+        retryable = isinstance(exc, httpx.TransportError) or (
+            exc.response.status_code in RETRYABLE_STATUS
+        )
+        if retryable and self.request.retries < MAX_RETRIES:
+            raise self.retry(exc=exc, countdown=5 * (self.request.retries + 1)) from exc
+        log.warning("Pipeline %s nie powiódł się: %s", pipeline_id, exc)
+        error = f"{type(exc).__name__}"
+        if isinstance(exc, httpx.HTTPStatusError):
+            error += f" HTTP {exc.response.status_code}"
+        _save_prediction(request_id, image_hash, pipeline_id, None, error)
+        _aggregate_and_dispatch(request_id)
+        return {"error": error, "pipeline": pipeline_id}
+
+    _save_prediction(request_id, image_hash, pipeline_id, result, None)
     _aggregate_and_dispatch(request_id)
     return result
 
 
-@celery_app.task(bind=True, max_retries=2)
-def run_traditional_pipeline(self, image_bytes: list, image_hash: str, request_id: str):
-    return _run_pipeline("traditional", image_bytes, image_hash, request_id)
-
-
-@celery_app.task(bind=True, max_retries=2)
-def run_multimodal_pipeline(self, image_bytes: list, image_hash: str, request_id: str):
-    return _run_pipeline("multimodal", image_bytes, image_hash, request_id)
-
-
-@celery_app.task(bind=True, max_retries=2)
-def run_qwen_vl_pipeline(self, image_bytes: list, image_hash: str, request_id: str):
-    return _run_pipeline("qwen_vl", image_bytes, image_hash, request_id)
-
-
 @celery_app.task(name="drain_scraper_results")
 def drain_scraper_results():
-    r = redis_lib.from_url(settings.redis_url)
-    session = sync_session_factory()
-    try:
-        while True:
-            raw = r.rpop("scraper:results")
-            if raw is None:
-                break
-
+    r = _redis()
+    processing = "scraper:results:processing"
+    while True:
+        raw = r.lmove("scraper:results", processing, "RIGHT", "LEFT")
+        if raw is None:
+            break
+        try:
             payload = json.loads(raw)
-            try:
-                prediction_id = uuid.UUID(str(payload.get("prediction_id")))
-            except (ValueError, TypeError, AttributeError):
-                continue
-
-            for item in payload.get("listings", []):
-                stmt = (
-                    pg_insert(Listing)
-                    .values(
-                        id=uuid.uuid4(),
-                        prediction_id=prediction_id,
-                        source="otomoto",
-                        title=item.get("title"),
-                        price_pln=item.get("price_pln"),
-                        year=item.get("year"),
-                        mileage_km=item.get("mileage_km"),
-                        fuel_type=item.get("fuel_type"),
-                        url=item.get("url"),
-                        scraped_at=datetime.now(UTC),
+            request_id = str(payload.get("request_id") or "")
+            if not request_id:
+                raise ValueError("brak request_id w wyniku scrapera")
+            with sync_session_factory() as session:
+                for item in payload.get("listings", []):
+                    url = item.get("url")
+                    if not url:
+                        continue
+                    values = {
+                        "id": uuid.uuid4(),
+                        "source": "otomoto",
+                        "title": item.get("title"),
+                        "price_pln": item.get("price_pln"),
+                        "year": item.get("year"),
+                        "mileage_km": item.get("mileage_km"),
+                        "fuel_type": item.get("fuel_type"),
+                        "gearbox": item.get("gearbox"),
+                        "image_url": item.get("image_url"),
+                        "url": url,
+                        "scraped_at": datetime.now(UTC),
+                    }
+                    stmt = (
+                        pg_insert(Listing)
+                        .values(**values)
+                        .on_conflict_do_update(
+                            index_elements=["url"],
+                            set_={
+                                "price_pln": values["price_pln"],
+                                "scraped_at": values["scraped_at"],
+                            },
+                        )
+                        .returning(Listing.id)
                     )
-                    .on_conflict_do_nothing(index_elements=["url"])
-                )
-                session.execute(stmt)
-            session.commit()
-    finally:
-        session.close()
+                    listing_id = session.execute(stmt).scalar_one()
+                    session.execute(
+                        pg_insert(RequestListing)
+                        .values(request_id=request_id, listing_id=listing_id)
+                        .on_conflict_do_nothing(index_elements=["request_id", "listing_id"])
+                    )
+                session.commit()
+            r.lrem(processing, 1, raw)
+        except Exception:
+            log.exception("Nie udało się zapisać wyniku scrapera (zostaje w %s)", processing)

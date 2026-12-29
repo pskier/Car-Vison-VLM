@@ -1,115 +1,176 @@
+"""Qwen2.5-VL (4-bit): jeden model bazowy obsługuje warianty zero-shot, few-shot i LoRA."""
+
+from __future__ import annotations
+
+import contextlib
+import logging
+from dataclasses import dataclass
+from pathlib import Path
+
 import torch
 from PIL import Image
 from qwen_vl_utils import process_vision_info
-from transformers import (
-    AutoProcessor,
-    BitsAndBytesConfig,
-    Qwen2_5_VLForConditionalGeneration,
+from transformers import AutoProcessor, BitsAndBytesConfig, Qwen2_5_VLForConditionalGeneration
+
+from src.engine_types import EngineOutput
+from src.fewshot import ExemplarPool
+from src.postprocessing.answer import interpret
+from src.postprocessing.confidence import masked_mean, value_token_mask
+from src.postprocessing.parse_utils import (
+    PROMPT_CLOSED_TEMPLATE,
+    PROMPT_OPEN,
+    class_list_text,
+    clean_response,
+    parse_ok,
 )
+from src.registry import PipelineSpec
+from src.settings import Settings
 
-from src.postprocessing.alias_map import normalize_make, normalize_model
-from src.postprocessing.parse_utils import clean_response, parse_brand, parse_model
-
-PROMPT_V3 = (
-    "Analyze this car image carefully, step by step:\n\n"
-    "Step 1 — Describe the car: what body shape is it (sedan, hatchback, SUV, wagon, coupe), "
-    "how large does it appear (small/medium/large), what does the grille look like, "
-    "what shape are the headlights, and what badges or emblems do you see?\n\n"
-    "Step 2 — Based on the body shape, grille design, and badges, identify the car brand (manufacturer).\n\n"
-    "Step 3 — Using the brand, body size, and body style, identify the specific model name.\n\n"
-    "Respond ONLY in this format:\n"
-    "Brand: <car_brand>\n"
-    "Model: <full_model_name>\n\n"
-    "IMPORTANT: Write full model names like 'A3', '3 Series', 'C-Class', 'Golf', 'Corolla', "
-    "'Astra', 'Octavia', 'i30', 'Ceed', '208'. Never write single letters or vague descriptions."
-)
+log = logging.getLogger(__name__)
+MAX_NEW_TOKENS = 48
 
 
-class QwenVLPipeline:
-    def __init__(self, device: str = "cuda"):
-        self.device = device if torch.cuda.is_available() else "cpu"
+def model_id_for(size: str) -> str:
+    return f"Qwen/Qwen2.5-VL-{size.upper()}-Instruct"
 
-        quant_config = BitsAndBytesConfig(
+
+@dataclass
+class Generation:
+    text: str
+    confidence: float
+
+
+def answer_text(make: str, model: str) -> str:
+    return f"Brand: {make}\nModel: {model}"
+
+
+class QwenVLEngine:
+    def __init__(self, settings: Settings, device: str, adapter_dir: Path | None = None) -> None:
+        self.settings = settings
+        self.device = device
+        self.model_id = model_id_for(settings.qwen_size)
+
+        quant = BitsAndBytesConfig(
             load_in_4bit=True,
             bnb_4bit_quant_type="nf4",
             bnb_4bit_compute_dtype=torch.bfloat16,
             bnb_4bit_use_double_quant=True,
         )
-
         self.model = Qwen2_5_VLForConditionalGeneration.from_pretrained(
-            "Qwen/Qwen2.5-VL-7B-Instruct",
-            quantization_config=quant_config,
+            self.model_id,
+            quantization_config=quant,
             device_map="auto",
             torch_dtype=torch.float16,
+            revision=settings.qwen_revision,
         )
+        self.has_adapter = False
+        if adapter_dir is not None and (adapter_dir / "adapter_config.json").exists():
+            from peft import PeftModel
+
+            self.model = PeftModel.from_pretrained(self.model, str(adapter_dir))
+            self.has_adapter = True
+            log.info("Załadowano adapter LoRA: %s", adapter_dir)
         self.model.eval()
 
         self.processor = AutoProcessor.from_pretrained(
-            "Qwen/Qwen2.5-VL-7B-Instruct",
-            min_pixels=256 * 28 * 28,
-            max_pixels=1280 * 28 * 28,
+            self.model_id,
+            min_pixels=settings.qwen_min_pixels,
+            max_pixels=settings.qwen_max_pixels,
+            revision=settings.qwen_revision,
         )
+        self.pool = ExemplarPool(settings.fewshot_dir)
 
-    def _ask(self, image: Image.Image, prompt: str) -> tuple[str, float]:
-        messages = [
+    def generate(
+        self,
+        image: Image.Image,
+        prompt: str,
+        exemplars: list[tuple[str, str, Image.Image]] | None = None,
+        use_adapter: bool = False,
+    ) -> Generation:
+        if use_adapter and not self.has_adapter:
+            raise RuntimeError("Wariant LoRA wymaga adaptera, a nie został załadowany.")
+
+        messages: list[dict] = []
+        for make, model, ex_image in exemplars or []:
+            messages.append(
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "image", "image": ex_image},
+                        {"type": "text", "text": prompt},
+                    ],
+                }
+            )
+            messages.append(
+                {
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": answer_text(make, model)}],
+                }
+            )
+        messages.append(
             {
                 "role": "user",
-                "content": [
-                    {"type": "image", "image": image},
-                    {"type": "text", "text": prompt},
-                ],
+                "content": [{"type": "image", "image": image}, {"type": "text", "text": prompt}],
             }
-        ]
+        )
 
         text = self.processor.apply_chat_template(
             messages, tokenize=False, add_generation_prompt=True
         )
-
         image_inputs, _ = process_vision_info(messages)
+        inputs = self.processor(text=[text], images=image_inputs, return_tensors="pt").to(
+            self.model.device
+        )
 
-        inputs = self.processor(
-            text=[text],
-            images=image_inputs,
-            return_tensors="pt",
-        ).to(self.device)
-
-        with torch.no_grad():
+        ctx = (
+            self.model.disable_adapter()
+            if (self.has_adapter and not use_adapter)
+            else contextlib.nullcontext()
+        )
+        with torch.inference_mode(), ctx:
             out = self.model.generate(
                 **inputs,
-                max_new_tokens=256,
+                max_new_tokens=MAX_NEW_TOKENS,
                 do_sample=False,
                 temperature=None,
-                output_scores=True,
+                top_p=None,
+                top_k=None,
+                output_logits=True,
                 return_dict_in_generate=True,
             )
 
-        input_len = len(inputs.input_ids[0])
-        generated_ids = out.sequences[0][input_len:]
-        output = self.processor.decode(generated_ids, skip_special_tokens=True)
-        confidence = self._generation_confidence(out.scores, generated_ids)
-        return clean_response(output), confidence
+        generated = out.sequences[0][inputs.input_ids.shape[1] :]
+        tok = self.processor.tokenizer
+        pieces = [tok.decode([int(t)], skip_special_tokens=True) for t in generated]
+        probs = [
+            float(torch.softmax(step[0].float(), dim=-1)[int(t)].item())
+            for step, t in zip(out.logits, generated, strict=False)
+        ]
+        confidence = masked_mean(probs, value_token_mask(pieces)) if probs else 0.0
+        return Generation(clean_response("".join(pieces)), confidence)
 
-    def _generation_confidence(self, scores, generated_ids) -> float:
-        if not scores:
-            return 0.0
-        probs = []
-        for score, token_id in zip(scores, generated_ids, strict=False):
-            probs.append(torch.softmax(score[0], dim=0)[token_id].item())
-        return sum(probs) / len(probs) if probs else 0.0
+    def warmup(self, spec: PipelineSpec) -> None:
+        self.predict(Image.new("RGB", (448, 448), (120, 120, 120)), spec, draw=0)
 
-    def predict(self, image: Image.Image):
-        answer, confidence = self._ask(image, PROMPT_V3)
-
-        print("\n--- SUROWA ODPOWIEDŹ QWEN2.5-VL ---")
-        print(answer)
-        print("-------------------------------------\n")
-
-        brand = parse_brand(answer)
-        model = parse_model(answer)
-
-        brand = normalize_make(brand)
-        if brand == "unknown":
-            return "unknown", "unknown", 0.0
-
-        model = normalize_model(model, brand)
-        return brand, model, confidence
+    def predict(self, image: Image.Image, spec: PipelineSpec, draw: int = 0) -> EngineOutput:
+        prompt = (
+            PROMPT_CLOSED_TEMPLATE.format(class_list=class_list_text())
+            if spec.variant == "closed"
+            else PROMPT_OPEN
+        )
+        exemplars: list[tuple[str, str, Image.Image]] = []
+        used: list[str] = []
+        if spec.uses_exemplars:
+            if not self.pool:
+                raise RuntimeError(
+                    f"Pusta pula few-shot ({self.settings.fewshot_dir}). Uruchom scripts/build_fewshot_pool.py."
+                )
+            for ex, img in self.pool.sample(spec.k, draw, self.settings.fewshot_seed):
+                exemplars.append((ex.make, ex.model, img))
+                used.append(f"{ex.make} {ex.model}")
+        gen = self.generate(image, prompt, exemplars, use_adapter=spec.requires_adapter)
+        make, model = interpret(gen.text, fuzzy=self.settings.fuzzy_match)
+        confidence = 0.0 if make == "unknown" else gen.confidence
+        return EngineOutput(
+            make, model, confidence, gen.text, parse_ok(gen.text), extra={"exemplars": used}
+        )

@@ -16,12 +16,17 @@ select = [
 ignore = [
     "E501",
     "PLR2004",
+    "PLC0415",  # importy leniwe: ciężkie zależności (torch, matplotlib) ładowane na żądanie
+    "PLR0917",
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/*" = ["S101"]
+"tests/*" = ["S101", "PLR0913"]
+"scripts/*" = ["PLR0915"]
+"tests/run_benchmark.py" = ["PLR0915"]
 "services/*/src/main.py" = ["B008"]
 "services/ai-engine/training/*" = ["PLW2901", "PLR0915"]
+"services/*/src/*.py" = ["PLR0911", "PLR0912"]
 
 [tool.mypy]
 python_version = "3.12"
@@ -33,7 +38,7 @@ warn_redundant_casts = true
 warn_unused_ignores = true
 
 [tool.pytest.ini_options]
-testpaths = ["tests", "services/*/tests"]
+testpaths = ["tests"]
 
 [tool.ruff.format]
 quote-style = "double"

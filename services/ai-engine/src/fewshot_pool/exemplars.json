@@ -1,0 +1,467 @@
+{
+ "seed": 42,
+ "exemplars": [
+  {
+   "label_id": 0,
+   "make": "Audi",
+   "model": "A3",
+   "file": "00.jpg",
+   "source": "dataset/images/audi_a3/0012.jpg"
+  },
+  {
+   "label_id": 1,
+   "make": "Audi",
+   "model": "A4",
+   "file": "01.jpg",
+   "source": "dataset/images/audi_a4/0006.jpg"
+  },
+  {
+   "label_id": 2,
+   "make": "Audi",
+   "model": "A5",
+   "file": "02.jpg",
+   "source": "dataset/images/audi_a5/0026.jpg"
+  },
+  {
+   "label_id": 3,
+   "make": "Audi",
+   "model": "A6",
+   "file": "03.jpg",
+   "source": "dataset/images/audi_a6/0030.jpg"
+  },
+  {
+   "label_id": 4,
+   "make": "Audi",
+   "model": "A8",
+   "file": "04.jpg",
+   "source": "dataset/images/audi_a8/0003.jpg"
+  },
+  {
+   "label_id": 5,
+   "make": "Audi",
+   "model": "Q5",
+   "file": "05.jpg",
+   "source": "dataset/images/audi_q5/0061.jpg"
+  },
+  {
+   "label_id": 6,
+   "make": "Audi",
+   "model": "Q7",
+   "file": "06.jpg",
+   "source": "dataset/images/audi_q7/0059.jpg"
+  },
+  {
+   "label_id": 7,
+   "make": "Audi",
+   "model": "TT",
+   "file": "07.jpg",
+   "source": "dataset/images/audi_tt/0003.jpg"
+  },
+  {
+   "label_id": 8,
+   "make": "BMW",
+   "model": "1 Series",
+   "file": "08.jpg",
+   "source": "dataset/images/bmw_1_series/0013.jpg"
+  },
+  {
+   "label_id": 9,
+   "make": "BMW",
+   "model": "3 Series",
+   "file": "09.jpg",
+   "source": "dataset/images/bmw_3_series/0022.jpg"
+  },
+  {
+   "label_id": 10,
+   "make": "BMW",
+   "model": "5 Series",
+   "file": "10.jpg",
+   "source": "dataset/images/bmw_5_series/0000.jpg"
+  },
+  {
+   "label_id": 11,
+   "make": "BMW",
+   "model": "7 Series",
+   "file": "11.jpg",
+   "source": "dataset/images/bmw_7_series/0020.jpg"
+  },
+  {
+   "label_id": 12,
+   "make": "BMW",
+   "model": "X3",
+   "file": "12.jpg",
+   "source": "dataset/images/bmw_x3/0033.jpg"
+  },
+  {
+   "label_id": 13,
+   "make": "BMW",
+   "model": "X5",
+   "file": "13.jpg",
+   "source": "dataset/images/bmw_x5/0064.jpg"
+  },
+  {
+   "label_id": 14,
+   "make": "BMW",
+   "model": "X6",
+   "file": "14.jpg",
+   "source": "dataset/images/bmw_x6/0042.jpg"
+  },
+  {
+   "label_id": 15,
+   "make": "Mercedes-Benz",
+   "model": "C-Class",
+   "file": "15.jpg",
+   "source": "dataset/images/mercedes_benz_c_class/0038.jpg"
+  },
+  {
+   "label_id": 16,
+   "make": "Mercedes-Benz",
+   "model": "E-Class",
+   "file": "16.jpg",
+   "source": "dataset/images/mercedes_benz_e_class/0005.jpg"
+  },
+  {
+   "label_id": 17,
+   "make": "Mercedes-Benz",
+   "model": "S-Class",
+   "file": "17.jpg",
+   "source": "dataset/images/mercedes_benz_s_class/0072.jpg"
+  },
+  {
+   "label_id": 18,
+   "make": "Mercedes-Benz",
+   "model": "A-Class",
+   "file": "18.jpg",
+   "source": "dataset/images/mercedes_benz_a_class/0005.jpg"
+  },
+  {
+   "label_id": 19,
+   "make": "Mercedes-Benz",
+   "model": "GLC",
+   "file": "19.jpg",
+   "source": "dataset/images/mercedes_benz_glc/0019.jpg"
+  },
+  {
+   "label_id": 20,
+   "make": "Mercedes-Benz",
+   "model": "GLE",
+   "file": "20.jpg",
+   "source": "dataset/images/mercedes_benz_gle/0011.jpg"
+  },
+  {
+   "label_id": 21,
+   "make": "Volkswagen",
+   "model": "Golf",
+   "file": "21.jpg",
+   "source": "dataset/images/volkswagen_golf/0006.jpg"
+  },
+  {
+   "label_id": 22,
+   "make": "Volkswagen",
+   "model": "Passat",
+   "file": "22.jpg",
+   "source": "dataset/images/volkswagen_passat/0044.jpg"
+  },
+  {
+   "label_id": 23,
+   "make": "Volkswagen",
+   "model": "Polo",
+   "file": "23.jpg",
+   "source": "dataset/images/volkswagen_polo/0027.jpg"
+  },
+  {
+   "label_id": 24,
+   "make": "Volkswagen",
+   "model": "Tiguan",
+   "file": "24.jpg",
+   "source": "dataset/images/volkswagen_tiguan/0004.jpg"
+  },
+  {
+   "label_id": 25,
+   "make": "Volkswagen",
+   "model": "Touran",
+   "file": "25.jpg",
+   "source": "dataset/images/volkswagen_touran/0033.jpg"
+  },
+  {
+   "label_id": 26,
+   "make": "Toyota",
+   "model": "Corolla",
+   "file": "26.jpg",
+   "source": "dataset/images/toyota_corolla/0042.jpg"
+  },
+  {
+   "label_id": 27,
+   "make": "Toyota",
+   "model": "Camry",
+   "file": "27.jpg",
+   "source": "dataset/images/toyota_camry/0042.jpg"
+  },
+  {
+   "label_id": 28,
+   "make": "Toyota",
+   "model": "RAV4",
+   "file": "28.jpg",
+   "source": "dataset/images/toyota_rav4/0005.jpg"
+  },
+  {
+   "label_id": 29,
+   "make": "Toyota",
+   "model": "Yaris",
+   "file": "29.jpg",
+   "source": "dataset/images/toyota_yaris/0011.jpg"
+  },
+  {
+   "label_id": 30,
+   "make": "Toyota",
+   "model": "Avensis",
+   "file": "30.jpg",
+   "source": "dataset/images/toyota_avensis/0036.jpg"
+  },
+  {
+   "label_id": 31,
+   "make": "Ford",
+   "model": "Focus",
+   "file": "31.jpg",
+   "source": "dataset/images/ford_focus/0003.jpg"
+  },
+  {
+   "label_id": 32,
+   "make": "Ford",
+   "model": "Fiesta",
+   "file": "32.jpg",
+   "source": "dataset/images/ford_fiesta/0026.jpg"
+  },
+  {
+   "label_id": 33,
+   "make": "Ford",
+   "model": "Kuga",
+   "file": "33.jpg",
+   "source": "dataset/images/ford_kuga/0017.jpg"
+  },
+  {
+   "label_id": 34,
+   "make": "Ford",
+   "model": "Mondeo",
+   "file": "34.jpg",
+   "source": "dataset/images/ford_mondeo/0050.jpg"
+  },
+  {
+   "label_id": 35,
+   "make": "Ford",
+   "model": "Mustang",
+   "file": "35.jpg",
+   "source": "dataset/images/ford_mustang/0007.jpg"
+  },
+  {
+   "label_id": 36,
+   "make": "Opel",
+   "model": "Astra",
+   "file": "36.jpg",
+   "source": "dataset/images/opel_astra/0006.jpg"
+  },
+  {
+   "label_id": 37,
+   "make": "Opel",
+   "model": "Corsa",
+   "file": "37.jpg",
+   "source": "dataset/images/opel_corsa/0036.jpg"
+  },
+  {
+   "label_id": 38,
+   "make": "Opel",
+   "model": "Insignia",
+   "file": "38.jpg",
+   "source": "dataset/images/opel_insignia/0031.jpg"
+  },
+  {
+   "label_id": 39,
+   "make": "Opel",
+   "model": "Mokka",
+   "file": "39.jpg",
+   "source": "dataset/images/opel_mokka/0018.jpg"
+  },
+  {
+   "label_id": 40,
+   "make": "Opel",
+   "model": "Zafira",
+   "file": "40.jpg",
+   "source": "dataset/images/opel_zafira/0015.jpg"
+  },
+  {
+   "label_id": 41,
+   "make": "Renault",
+   "model": "Clio",
+   "file": "41.jpg",
+   "source": "dataset/images/renault_clio/0000.jpg"
+  },
+  {
+   "label_id": 42,
+   "make": "Renault",
+   "model": "Megane",
+   "file": "42.jpg",
+   "source": "dataset/images/renault_megane/0029.jpg"
+  },
+  {
+   "label_id": 43,
+   "make": "Renault",
+   "model": "Captur",
+   "file": "43.jpg",
+   "source": "dataset/images/renault_captur/0012.jpg"
+  },
+  {
+   "label_id": 44,
+   "make": "Renault",
+   "model": "Scenic",
+   "file": "44.jpg",
+   "source": "dataset/images/renault_scenic/0018.jpg"
+  },
+  {
+   "label_id": 45,
+   "make": "Renault",
+   "model": "Talisman",
+   "file": "45.jpg",
+   "source": "dataset/images/renault_talisman/0046.jpg"
+  },
+  {
+   "label_id": 46,
+   "make": "Skoda",
+   "model": "Octavia",
+   "file": "46.jpg",
+   "source": "dataset/images/skoda_octavia/0009.jpg"
+  },
+  {
+   "label_id": 47,
+   "make": "Skoda",
+   "model": "Superb",
+   "file": "47.jpg",
+   "source": "dataset/images/skoda_superb/0041.jpg"
+  },
+  {
+   "label_id": 48,
+   "make": "Skoda",
+   "model": "Fabia",
+   "file": "48.jpg",
+   "source": "dataset/images/skoda_fabia/0033.jpg"
+  },
+  {
+   "label_id": 49,
+   "make": "Skoda",
+   "model": "Kodiaq",
+   "file": "49.jpg",
+   "source": "dataset/images/skoda_kodiaq/0019.jpg"
+  },
+  {
+   "label_id": 50,
+   "make": "Skoda",
+   "model": "Karoq",
+   "file": "50.jpg",
+   "source": "dataset/images/skoda_karoq/0049.jpg"
+  },
+  {
+   "label_id": 51,
+   "make": "Hyundai",
+   "model": "i30",
+   "file": "51.jpg",
+   "source": "dataset/images/hyundai_i30/0001.jpg"
+  },
+  {
+   "label_id": 52,
+   "make": "Hyundai",
+   "model": "Tucson",
+   "file": "52.jpg",
+   "source": "dataset/images/hyundai_tucson/0038.jpg"
+  },
+  {
+   "label_id": 53,
+   "make": "Hyundai",
+   "model": "Santa Fe",
+   "file": "53.jpg",
+   "source": "dataset/images/hyundai_santa_fe/0012.jpg"
+  },
+  {
+   "label_id": 54,
+   "make": "Hyundai",
+   "model": "Elantra",
+   "file": "54.jpg",
+   "source": "dataset/images/hyundai_elantra/0038.jpg"
+  },
+  {
+   "label_id": 55,
+   "make": "Hyundai",
+   "model": "Kona",
+   "file": "55.jpg",
+   "source": "dataset/images/hyundai_kona/0031.jpg"
+  },
+  {
+   "label_id": 56,
+   "make": "Kia",
+   "model": "Ceed",
+   "file": "56.jpg",
+   "source": "dataset/images/kia_ceed/0001.jpg"
+  },
+  {
+   "label_id": 57,
+   "make": "Kia",
+   "model": "Sportage",
+   "file": "57.jpg",
+   "source": "dataset/images/kia_sportage/0009.jpg"
+  },
+  {
+   "label_id": 58,
+   "make": "Kia",
+   "model": "Sorento",
+   "file": "58.jpg",
+   "source": "dataset/images/kia_sorento/0050.jpg"
+  },
+  {
+   "label_id": 59,
+   "make": "Kia",
+   "model": "Picanto",
+   "file": "59.jpg",
+   "source": "dataset/images/kia_picanto/0005.jpg"
+  },
+  {
+   "label_id": 60,
+   "make": "Kia",
+   "model": "Stonic",
+   "file": "60.jpg",
+   "source": "dataset/images/kia_stonic/0041.jpg"
+  },
+  {
+   "label_id": 61,
+   "make": "Peugeot",
+   "model": "208",
+   "file": "61.jpg",
+   "source": "dataset/images/peugeot_208/0017.jpg"
+  },
+  {
+   "label_id": 62,
+   "make": "Peugeot",
+   "model": "308",
+   "file": "62.jpg",
+   "source": "dataset/images/peugeot_308/0025.jpg"
+  },
+  {
+   "label_id": 63,
+   "make": "Peugeot",
+   "model": "3008",
+   "file": "63.jpg",
+   "source": "dataset/images/peugeot_3008/0022.jpg"
+  },
+  {
+   "label_id": 64,
+   "make": "Peugeot",
+   "model": "5008",
+   "file": "64.jpg",
+   "source": "dataset/images/peugeot_5008/0049.jpg"
+  },
+  {
+   "label_id": 65,
+   "make": "Peugeot",
+   "model": "508",
+   "file": "65.jpg",
+   "source": "dataset/images/peugeot_508/0005.jpg"
+  }
+ ]
+}

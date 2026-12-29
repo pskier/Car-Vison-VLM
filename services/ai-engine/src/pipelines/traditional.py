@@ -1,134 +1,94 @@
-from pathlib import Path
+"""Pipeline tradycyjny: YOLOv10x (detekcja) + EfficientNetV2-L (klasyfikacja, fine-tuned)."""
+
+from __future__ import annotations
+
+import json
+import logging
 
 import timm
 import torch
 from PIL import Image
 from ultralytics import YOLO
 
+from src.classes import class_list
+from src.engine_types import EngineOutput
+from src.preprocessing import crop_to_square, select_box
+from src.settings import Settings
 
-class TraditionalPipeline:
-    def __init__(self, device: str = "cuda"):
-        self.device = device if torch.cuda.is_available() else "cpu"
+log = logging.getLogger(__name__)
+
+VEHICLE_CLASSES = [2, 3, 5, 7]  # car, motorcycle, bus, truck (COCO)
+DET_CONF = 0.25
+MODEL_NAME = "tf_efficientnetv2_l"
+
+
+class TraditionalEngine:
+    def __init__(self, settings: Settings, device: str) -> None:
+        self.device = device
+        self.classes = class_list()
+        self._check_class_map(settings)
+
         self.detector = YOLO("yolov10x.pt")
+        self.detector.to(
+            self.device
+        )  # bez tego wagi YOLO trafiają na GPU dopiero przy 1. zapytaniu
+
         self.classifier = timm.create_model(
-            "tf_efficientnetv2_l",
-            pretrained=True,
-            num_classes=66,
+            MODEL_NAME, pretrained=False, num_classes=len(self.classes)
         )
-
-        self._load_finetuned_weights()
-
+        weights = settings.cnn_weights
+        if not weights.exists():
+            raise FileNotFoundError(
+                f"Brak wag CNN: {weights}. Uruchom training/train.py albo wyłącz pipeline "
+                "yolov10x_effnetv2l_ft przez ENABLED_PIPELINES."
+            )
+        state = torch.load(weights, map_location=self.device, weights_only=True)
+        self.classifier.load_state_dict(
+            state
+        )  # strict: błąd przy niezgodności zamiast cichego fallbacku
         self.classifier.to(self.device).eval()
-        self.idx_to_car = self._build_class_map()
 
-    def _load_finetuned_weights(self):
-        weights_dir = Path(__file__).resolve().parents[2] / "training" / "weights"
-        weights_path = weights_dir / "efficientnetv2_l_cars.pth"
+        data_cfg = timm.data.resolve_model_data_config(self.classifier)
+        self.transform = timm.data.create_transform(**data_cfg, is_training=False)
 
-        if not weights_path.exists():
-            self.fine_tuned = False
+    def _check_class_map(self, settings: Settings) -> None:
+        path = settings.weights_dir / "class_map.json"
+        if not path.exists():
             return
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        expected = {str(i): [m, x] for i, (m, x) in enumerate(self.classes)}
+        if saved != expected:
+            raise RuntimeError(
+                "class_map.json przy wagach różni się od classes.json - model był trenowany na innej "
+                "kolejności klas. Przetrenuj model albo przywróć zgodną listę klas."
+            )
 
-        try:
-            state_dict = torch.load(weights_path, map_location=self.device)
-            self.classifier.load_state_dict(state_dict)
-            self.fine_tuned = True
-        except Exception:
-            self.fine_tuned = False
+    def warmup(self) -> None:
+        self.predict(Image.new("RGB", (640, 480), (120, 120, 120)))
 
-    def _build_class_map(self) -> dict[int, tuple[str, str]]:
-        cars = [
-            ("Audi", "A3"),
-            ("Audi", "A4"),
-            ("Audi", "A5"),
-            ("Audi", "A6"),
-            ("Audi", "A8"),
-            ("Audi", "Q5"),
-            ("Audi", "Q7"),
-            ("Audi", "TT"),
-            ("BMW", "1 Series"),
-            ("BMW", "3 Series"),
-            ("BMW", "5 Series"),
-            ("BMW", "7 Series"),
-            ("BMW", "X3"),
-            ("BMW", "X5"),
-            ("BMW", "X6"),
-            ("Mercedes-Benz", "C-Class"),
-            ("Mercedes-Benz", "E-Class"),
-            ("Mercedes-Benz", "S-Class"),
-            ("Mercedes-Benz", "A-Class"),
-            ("Mercedes-Benz", "GLC"),
-            ("Mercedes-Benz", "GLE"),
-            ("Volkswagen", "Golf"),
-            ("Volkswagen", "Passat"),
-            ("Volkswagen", "Polo"),
-            ("Volkswagen", "Tiguan"),
-            ("Volkswagen", "Touran"),
-            ("Toyota", "Corolla"),
-            ("Toyota", "Camry"),
-            ("Toyota", "RAV4"),
-            ("Toyota", "Yaris"),
-            ("Toyota", "Avensis"),
-            ("Ford", "Focus"),
-            ("Ford", "Fiesta"),
-            ("Ford", "Kuga"),
-            ("Ford", "Mondeo"),
-            ("Ford", "Mustang"),
-            ("Opel", "Astra"),
-            ("Opel", "Corsa"),
-            ("Opel", "Insignia"),
-            ("Opel", "Mokka"),
-            ("Opel", "Zafira"),
-            ("Renault", "Clio"),
-            ("Renault", "Megane"),
-            ("Renault", "Captur"),
-            ("Renault", "Scenic"),
-            ("Renault", "Talisman"),
-            ("Skoda", "Octavia"),
-            ("Skoda", "Superb"),
-            ("Skoda", "Fabia"),
-            ("Skoda", "Kodiaq"),
-            ("Skoda", "Karoq"),
-            ("Hyundai", "i30"),
-            ("Hyundai", "Tucson"),
-            ("Hyundai", "Santa Fe"),
-            ("Hyundai", "Elantra"),
-            ("Hyundai", "Kona"),
-            ("Kia", "Ceed"),
-            ("Kia", "Sportage"),
-            ("Kia", "Sorento"),
-            ("Kia", "Picanto"),
-            ("Kia", "Stonic"),
-            ("Peugeot", "208"),
-            ("Peugeot", "308"),
-            ("Peugeot", "3008"),
-            ("Peugeot", "5008"),
-            ("Peugeot", "508"),
-        ]
-        return {i: cars[i] for i in range(len(cars))}
+    def detect(self, image: Image.Image) -> list[float] | None:
+        res = self.detector(
+            image, classes=VEHICLE_CLASSES, conf=DET_CONF, verbose=False, device=self.device
+        )[0]
+        if res.boxes is None or len(res.boxes) == 0:
+            return None
+        boxes = res.boxes.xyxy.cpu().tolist()
+        confs = res.boxes.conf.cpu().tolist()
+        box = select_box(boxes, confs)
+        return [float(v) for v in box] if box is not None else None
 
-    def predict(self, image: Image.Image):
-        det_results = self.detector(image, classes=[2, 3, 5, 7], conf=0.25, verbose=False)[0]
-        if not det_results.boxes:
-            return "unknown", "unknown", 0.0, None
-
-        bbox = det_results.boxes.xyxy[0].cpu().tolist()
-        car_crop = image.crop(bbox)
-
-        max_side = max(car_crop.size)
-        squared_image = Image.new("RGB", (max_side, max_side), (128, 128, 128))
-        offset = ((max_side - car_crop.size[0]) // 2, (max_side - car_crop.size[1]) // 2)
-        squared_image.paste(car_crop, offset)
-
-        transform = timm.data.create_transform(
-            **timm.data.resolve_model_data_config(self.classifier),
-        )
-        input_tensor = transform(squared_image).unsqueeze(0).to(self.device)
-
-        with torch.no_grad():
-            logits = self.classifier(input_tensor)
-            probs = torch.softmax(logits, dim=1)
+    def predict(self, image: Image.Image) -> EngineOutput:
+        bbox = self.detect(image)
+        crop = crop_to_square(image, bbox)  # brak detekcji -> całe zdjęcie dopełnione do kwadratu
+        tensor = self.transform(crop).unsqueeze(0).to(self.device)
+        with torch.inference_mode():
+            probs = torch.softmax(self.classifier(tensor), dim=1)
             confidence, idx = probs.max(1)
-
-        make, model = self.idx_to_car.get(int(idx.item()), ("unknown", "unknown"))
-        return make, model, confidence.item(), bbox
+        make, model = self.classes[int(idx.item())]
+        return EngineOutput(
+            make=make,
+            model=model,
+            confidence=float(confidence.item()),
+            bbox=bbox,
+            detected=bbox is not None,
+        )

@@ -28,3 +28,10 @@ def test_parse_model_fallback():
 def test_clean_response():
     assert clean_response("  **Audi**  ") == "Audi"
     assert clean_response("### BMW ###") == "BMW"
+
+
+def test_parse_brand_diacritics_folded():
+    from src.postprocessing.alias_map import normalize_make
+
+    assert parse_brand("Brand: Škoda\nModel: Octavia") == "Skoda"
+    assert normalize_make(parse_brand("Brand: Škoda\nModel: Octavia")) == "skoda"

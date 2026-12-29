@@ -1,208 +1,119 @@
 # Car Vision VLM
 
-**System inteligentnego rozpoznawania pojazdów i analizy rynku wtórnego z wykorzystaniem lokalnych modeli wizyjnych**
-
-Praca inżynierska porównująca dwa podejścia do identyfikacji marki i modelu samochodu na zdjęciu:
-pipeline tradycyjny (YOLO + CNN) oraz pipeline multimodalny (VLM). System umożliwia również
-automatyczne scrapowanie ofert z Otomoto dla rozpoznanych pojazdów.
-
----
+**Porównanie klasycznego pipeline'u CNN z modelami wizyjno-językowymi (VLM) w rozpoznawaniu marki i modelu samochodu ze zdjęcia** oraz wyszukiwanie pasujących ofert na Otomoto.
 
 ## Architektura
 
 ```
-┌──────────────────────────────────────────────────────┐
-│                    Frontend (Streamlit)               │
-│  localhost:8502                                       │
-└────────────┬─────────────────────────────┬───────────┘
-             │ HTTP                         │ HTTP
-┌────────────▼─────────────────────────────▼───────────┐
-│              Backend API (FastAPI + Celery)            │
-│  localhost:8000                                        │
-│                                                       │
-│  ┌──────────┐  ┌──────────────┐  ┌────────────────┐  │
-│  │ FastAPI  │  │ Celery Worker│  │ PostgreSQL      │  │
-│  │ endpoint │──▶(task queue)  │  │ (wyniki,metryki)│  │
-│  └──────────┘  └──────┬───────┘  └────────────────┘  │
-│                       │ HTTP                          │
-└───────────────────────┼───────────────────────────────┘
-                        │
-┌───────────────────────▼───────────────────────────────┐
-│              AI Engine (GPU)                           │
-│  localhost:9000                                        │
-│                                                       │
-│  ┌─────────────────┐  ┌──────────────────────────┐    │
-│  │ YOLOv10x        │  │ Moondream2 (VLM)         │    │
-│  │ + EfficientNetV2│  │ prompt: identify brand    │    │
-│  │ (detect→classify)│  │ & model from image       │    │
-│  └─────────────────┘  └──────────────────────────┘    │
-└───────────────────────────────────────────────────────┘
+Streamlit (8502) ──► backend-api (FastAPI, 8000) ──► Celery worker ──► ai-engine (GPU, 9000)
+                          │                              │
+                       PostgreSQL                      Redis ──► scraper-service (Playwright)
 ```
 
-### Serwisy
+| Serwis | Rola |
+|---|---|
+| `frontend` | UI: wybór pipeline'ów, wyniki obok siebie, oferty |
+| `backend-api` | `/pipelines`, `/predict`, `/requests/{id}`, `/listings/{id}`; walidacja uploadu |
+| `celery-worker` | po jednym zadaniu na pipeline (concurrency=1: jedno GPU, pomiar czasu bez rywalizacji) |
+| `ai-engine` | rejestr pipeline'ów + inferencja, pomiar VRAM i czasu |
+| `scraper-service` | oferty Otomoto dla zwycięskiej predykcji |
 
-| Serwis | Technologia | Port | Opis |
-|--------|------------|------|------|
-| `backend-api` | FastAPI + Celery | 8000 | REST API, kolejka zadań, zapis wyników |
-| `celery-worker` | Celery | — | Przetwarzanie zadań asynchronicznie |
-| `ai-engine` | FastAPI + PyTorch | 9000 | Inferencja modeli (wymaga GPU) |
-| `frontend` | Streamlit | 8502 | Interfejs użytkownika |
-| `scraper-service` | Playwright | — | Scrapowanie Otomoto |
-| `postgres` | PostgreSQL 16 | 5432 | Baza danych |
-| `redis` | Redis 7 | 6379 | Kolejka Celery + cache |
+Porty są wystawione tylko na `127.0.0.1`; Postgres i Redis nie są dostępne z hosta.
 
----
+## Pipeline'y (rejestr `services/ai-engine/src/registry.py`)
 
-## Pipeline'y
+Lista jest dynamiczna (`GET /pipelines`) — frontend i benchmark pobierają ją z backendu.
 
-### Pipeline tradycyjny (YOLO + CNN)
-1. **Detekcja**: YOLOv10x — wykrywa obiekty klasy `car` na zdjęciu
-2. **Klasyfikacja**: EfficientNetV2-L (`tf_efficientnetv2_l`) — 66 klas (marka + model)
-3. **Mapowanie**: wynik liczba → para (marka, model) z predefiniowanej mapy
+| Id | Model | Strategia |
+|---|---|---|
+| `yolov10x_effnetv2l_ft` | YOLOv10x + EfficientNetV2-L | fine-tuning (klasyfikator na cropach) |
+| `moondream2_zs` | Moondream2 | zero-shot |
+| `moondream2_2step` | Moondream2 | zero-shot, dwa kroki (marka → model z listy) |
+| `qwen2_5_vl_7b_zs` | Qwen2.5-VL (4-bit) | zero-shot, prompt otwarty |
+| `qwen2_5_vl_7b_zs_list` | Qwen2.5-VL (4-bit) | zero-shot, prompt z listą klas |
+| `qwen2_5_vl_7b_fs3` | Qwen2.5-VL (4-bit) | few-shot (k=3, przykłady wyłącznie z train, różne marki) |
+| `qwen2_5_vl_7b_lora` | Qwen2.5-VL + LoRA | fine-tuning (QLoRA na warstwach językowych) |
 
-### Pipeline multimodalny (VLM — Moondream2)
-1. Model Moondream2 (1.7B parametrów) przez HuggingFace Transformers
-2. Prompt: "Analyze this car image..." (identyfikacja marki i modelu)
-3. Odpowiedź parsowana regexem: `Brand: <brand>`, `Model: <model>`
+Warianty Qwen współdzielą jedną bazę w pamięci (adapter LoRA jest wyłączany dla wariantów zero-/few-shot). Pipeline z adapterem pojawia się dopiero po wytrenowaniu adaptera; bez niego jest raportowany jako niedostępny, a reszta działa. `QWEN_SIZE=3b` zmniejsza wymagania VRAM.
 
-### Pipeline VLM (Qwen2.5-VL 7B)
-1. Model `Qwen/Qwen2.5-VL-7B-Instruct` (4-bit kwantyzacja)
-2. Ten sam prompt co Moondream2
-3. Odpowiedź parsowana regexem; pewność wyliczana z prawdopodobieństw generowanych tokenów
-
----
-
-## Wymagania
-
-- Docker Desktop z WSL2
-- NVIDIA GPU z CUDA 12.4+ (zalecane: RTX 3070+ / 16GB VRAM dla Moondream2)
-- NVIDIA Container Toolkit (`nvidia-ctk`)
-
----
+**Pewność (`confidence`)**: CNN — softmax; Qwen — średnie prawdopodobieństwo tokenów wartości marki/modelu (bez tokenów szablonu); Moondream2 nie udostępnia prawdopodobieństw, więc jest stałe (1.0) i nie porównuje się go z pozostałymi. Zwycięzca (kierowany do scrapera) wybierany jest regułą `rank` (nie po pewności) — patrz `services/backend-api/src/winner.py`.
 
 ## Uruchomienie
 
 ```bash
-# Uruchomienie pełnego stacka z GPU
-make docker-up
-
-# Lub ręcznie:
-docker compose -f docker-compose.yml -f docker-compose.gpu.yml up --build -d
+cp .env.example .env           # ustaw hasło Postgresa i QWEN_SIZE
+make up-gpu                    # docker compose + NVIDIA
+# frontend: http://localhost:8502   API: http://localhost:8000/docs
 ```
 
-Po uruchomieniu:
-- Frontend: http://localhost:8502
-- Backend API: http://localhost:8000/docs
-- AI Engine: http://localhost:9000/health
+Schemat bazy tworzony jest przy starcie bez migracji — po zmianie modeli: `docker compose down -v`.
 
-### Bez GPU (tylko CPU — będzie wolno)
+## Przygotowanie modeli (raz, na maszynie z GPU)
 
 ```bash
-docker compose up --build -d
+# 1. dane: audyt zbioru (duplikaty, jakość) -> podział
+#    pełny opis: sekcja "Jakość danych" poniżej
+python scripts/audit_dataset.py --clip --device cuda
+# (przejrzyj dataset/audit/review.html, zapisz decisions.txt)
+python scripts/make_splits.py
+# 2. cropy YOLO dla treningu CNN, trening CNN
+python services/ai-engine/training/make_crops.py
+python services/ai-engine/training/train.py
+# 3. adapter LoRA dla Qwen (QLoRA)
+python services/ai-engine/training/train_vlm_lora.py --check-data   # podgląd danych/promptu
+python services/ai-engine/training/train_vlm_lora.py
+# 4. pula few-shot (już w repo; odbudowa: scripts/build_fewshot_pool.py)
+docker compose restart ai-engine
 ```
 
----
+Wagi trafiają do `services/ai-engine/training/weights/` (poza gitem).
 
-## Zarządzanie
+## Jakość danych
+
+Zdjęcia pochodzą z wyszukiwarki, więc etykiety nie są gwarantowane. Narzędzia:
 
 ```bash
-make help         # lista wszystkich komend
-make lint         # ruff check (przez Docker)
-make format       # ruff format (przez Docker)
-make typecheck    # mypy (przez Docker)
-make test         # pytest z coverage (przez Docker)
-make docker-down  # zatrzymanie kontenerów
-make docker-logs  # podgląd logów
-make clean        # usunięcie cache
+python scripts/audit_dataset.py                       # bez GPU: duplikaty (z weryfikacją pikseli), jakość
+python scripts/audit_dataset.py --clip --device cuda  # + zgodność etykiet z CLIP (ViT-L/14) i z sąsiadami kNN
+# otwórz dataset/audit/review.html, odznacz/zaznacz zdjęcia, pobierz decisions.txt do dataset/audit/
+python scripts/make_splits.py --dry-run               # podgląd; bez --dry-run zapisuje train/val/test.csv
 ```
 
----
+`review.html` pokazuje: duplikaty z różnymi etykietami, zdjęcia o wysokim/średnim podejrzeniu błędnej etykiety (etykieta poza top-3 CLIP i niezgodni sąsiedzi), ujęcia inne niż zewnętrzne, niską jakość. Skrypty niczego nie usuwają z dysku; `make_splits.py` buduje nowe CSV (kopie poprzednich w `dataset/_backup_csv/`). Po zmianie zbioru powtórz `make_crops.py` i trening. Przy zbieraniu nowych zdjęć `scrape_images.py` weryfikuje etykiety konkurencyjnie (CLIP po wszystkich klasach) i deduplikuje globalnie.
 
-## Struktura projektu
+## Benchmark
 
-```
-.
-├── docker-compose.yml          # główna konfiguracja Docker
-├── docker-compose.gpu.yml      # override GPU (runtime: nvidia)
-├── Makefile                    # automatyzacja zadań
-├── pyproject.toml              # ruff, mypy, pytest
-├── .pre-commit-config.yaml     # hooki pre-commit
-│
-├── services/
-│   ├── ai-engine/
-│   │   ├── Dockerfile
-│   │   ├── requirements.txt
-│   │   └── src/
-│   │       ├── main.py                    # FastAPI endpoint /predict
-│   │       ├── pipeline_orchestrator.py   # orchestrator + pomiar VRAM
-│   │       └── pipelines/
-│   │           ├── traditional.py         # YOLOv10x + EfficientNetV2-L
-│   │           └── multimodal.py          # Moondream2
-│   │
-│   ├── backend-api/
-│   │   ├── Dockerfile
-│   │   ├── requirements.txt
-│   │   └── src/
-│   │       ├── main.py                    # FastAPI /predict, /results
-│   │       ├── celery_app.py              # konfiguracja Celery
-│   │       ├── tasks.py                   # zadania Celery
-│   │       ├── config.py                  # Pydantic Settings
-│   │       ├── database.py                # SQLAlchemy async
-│   │       └── models.py                  # ORM: Prediction, Listing, ResearchMetric
-│   │
-│   ├── frontend/
-│   │   ├── Dockerfile
-│   │   ├── requirements.txt
-│   │   └── app.py                         # Streamlit UI
-│   │
-│   └── scraper-service/
-│       ├── Dockerfile
-│       ├── requirements.txt
-│       └── src/
-│           └── main.py                    # Playwright + Otomoto
-│
-└── tests/                                 # testy (TODO)
+```bash
+python tests/run_benchmark.py                    # wszystkie dostępne pipeline'y, dataset/test.csv
+python tests/run_benchmark.py -p qwen2_5_vl_7b_zs qwen2_5_vl_7b_fs3 --limit 50
 ```
 
----
+Raport w `tests/reports/<data>/`: `results.csv`, `summary.json`, wykresy. Metryki: accuracy marki i marki+modelu z 95% przedziałem ufności (bootstrap), F1/MCC, **mediana i p95 czasu** (pierwsze wywołanie/rozgrzewka nie zniekształca średniej), VRAM (model + narzut, `torch.cuda`), `failure_rate` i `parse_failure_rate`. Zdjęcia bez wyniku liczą się jako błąd (nie są pomijane). Pary pipeline'ów porównywane są dokładnym testem McNemara (`_mcnemar_full` w `summary.json`).
 
-## Badania porównawcze
+## Testy i jakość
 
-System umożliwia zbieranie metryk dla obu pipeline'ów:
+```bash
+make install && make ci        # ruff, ruff format --check, mypy, pytest (CPU)
+```
 
-| Metryka | Opis |
-|---------|------|
-| Accuracy | poprawność rozpoznania marki oraz marki+modelu |
-| F1-score | macro oraz weighted (dla marki i dla marki+modelu) |
-| MCC | współczynnik korelacji Matthewsa (marka oraz marka+model) |
-| Macierz pomyłek | dla marki oraz marki+modelu (PNG + CSV) |
-| Inference time | czas inferencji w ms |
-| VRAM peak | szczytowe użycie pamięci GPU w MB |
-| Confidence | pewność predykcji (0-1) |
+Testy jednostkowe nie wymagają GPU (metryki, parsowanie, aliasy, wybór zwycięzcy, slugi Otomoto, few-shot, pewność).
 
-### Pewność predykcji (confidence)
+## Struktura
 
-- **Pipeline tradycyjny**: `confidence` = prawdopodobieństwo softmax (0–1), porównywalne między klasami.
-- **Qwen2.5-VL**: `confidence` = średnie prawdopodobieństwo generowanych tokenów (0–1).
-- **Moondream2**: API `answer_question` nie zwraca prawdopodobieństw, dlatego `confidence` jest binarna (0/1). W analizie porównawczej pewność Moondream2 traktowana jest jako orientacyjna, a nie kalibrowana.
+```
+services/ai-engine/src/   classes.json (jedno źródło klas), registry.py, settings.py,
+                          pipelines/, postprocessing/, preprocessing.py, fewshot.py, fewshot_pool/
+services/ai-engine/training/  train.py, make_crops.py, train_vlm_lora.py, vlm_data.py
+services/backend-api/src/ main.py, tasks.py, winner.py, models.py
+scripts/                  scrape_images.py, audit_dataset.py, make_splits.py,
+                          clip_verify.py, dataset_tools.py, build_fewshot_pool.py
+tests/                    metrics.py, run_benchmark.py, quick_check.py, test_*.py
+dataset/                  lokalny zbiór (poza gitem): obrazy oraz train/val/test.csv z make_splits.py
+```
 
-Wyniki zapisywane są do PostgreSQL w tabeli `research_metrics` do późniejszej analizy.
+## Zakres i ograniczenia
 
----
-
-## Zbiórka danych testowych
-
-Wymagane minimum 100 zdjęć samochodów z adnotacjami (marka, model). Proponowane źródła:
-- **BDD100K** — 100k zdjęć z adnotacjami (głównie USA)
-- **ACDC** — warunki trudne (deszcz, noc, mgła)
-- **Stanford Cars** — 196 klas, 16k zdjęć
-- Google Images / Otomoto — zdjęcia z polskiego rynku
-
----
-
-## Uwagi
-
-- Moondream2 wymaga ~3GB VRAM w float16
-- YOLOv10x wymaga ~2GB VRAM
-- EfficientNetV2-L z ImageNet weights daje losowe predykcje bez fine-tuningu na datasetach samochodowych
-- Pierwsze uruchomienie pobiera wagi modeli (~2GB) — może trwać kilka minut
+- 66 klas (12 marek) z własnego zbioru; wyniki nie uogólniają się na modele spoza listy.
+- Zbiór testowy sprawdzany jest pod kątem bliskich duplikatów względem train/val (pHash i porównanie pikseli, `scripts/audit_dataset.py`).
+- Jeden przebieg benchmarku = jeden zestaw pomiarów czasu na konkretnym GPU; podawaj model GPU przy raportowaniu wyników.
+- Scraper zależy od struktury DOM Otomoto (selektory mogą się zestarzeć); gdy model jest nieznany, szukane są oferty po samej marce.

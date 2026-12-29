@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import os
 import random
 import re
@@ -7,115 +8,16 @@ import re
 import redis as redis_lib
 from playwright.async_api import async_playwright
 
+from src.slugs import build_url, is_known
+
 REDIS_URL = os.getenv("REDIS_URL", "redis://redis:6379/0")
+log = logging.getLogger("scraper")
 
 USER_AGENTS = [
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Safari/604.1",
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0",
 ]
-
-MAKE_SLUGS = {
-    "audi": "audi",
-    "bmw": "bmw",
-    "mercedes-benz": "mercedes-benz",
-    "volkswagen": "volkswagen",
-    "toyota": "toyota",
-    "ford": "ford",
-    "opel": "opel",
-    "renault": "renault",
-    "skoda": "skoda",
-    "hyundai": "hyundai",
-    "kia": "kia",
-    "peugeot": "peugeot",
-}
-
-MODEL_SLUGS = {
-    "audi": {
-        "a3": "a3",
-        "a4": "a4",
-        "a5": "a5",
-        "a6": "a6",
-        "a8": "a8",
-        "q5": "q5",
-        "q7": "q7",
-        "tt": "tt",
-    },
-    "bmw": {
-        "1 series": "seria-1",
-        "3 series": "seria-3",
-        "5 series": "seria-5",
-        "7 series": "seria-7",
-        "x3": "x3",
-        "x5": "x5",
-        "x6": "x6",
-    },
-    "mercedes-benz": {
-        "a-class": "a-klasa",
-        "c-class": "c-klasa",
-        "e-class": "e-klasa",
-        "s-class": "s-klasa",
-        "glc": "glc-klasa",
-        "gle": "gle-klasa",
-    },
-    "volkswagen": {
-        "golf": "golf",
-        "passat": "passat",
-        "polo": "polo",
-        "tiguan": "tiguan",
-        "touran": "touran",
-    },
-    "toyota": {
-        "corolla": "corolla",
-        "camry": "camry",
-        "rav4": "rav4",
-        "yaris": "yaris",
-        "avensis": "avensis",
-    },
-    "ford": {
-        "focus": "focus",
-        "fiesta": "fiesta",
-        "kuga": "kuga",
-        "mondeo": "mondeo",
-        "mustang": "mustang",
-    },
-    "opel": {
-        "astra": "astra",
-        "corsa": "corsa",
-        "insignia": "insignia",
-        "mokka": "mokka",
-        "zafira": "zafira",
-    },
-    "renault": {
-        "clio": "clio",
-        "megane": "megane",
-        "captur": "captur",
-        "scenic": "scenic",
-        "talisman": "talisman",
-    },
-    "skoda": {
-        "octavia": "octavia",
-        "superb": "superb",
-        "fabia": "fabia",
-        "kodiaq": "kodiaq",
-        "karoq": "karoq",
-    },
-    "hyundai": {
-        "i30": "i30",
-        "tucson": "tucson",
-        "santa fe": "santa-fe",
-        "elantra": "elantra",
-        "kona": "kona",
-    },
-    "kia": {
-        "ceed": "ceed",
-        "sportage": "sportage",
-        "sorento": "sorento",
-        "picanto": "picanto",
-        "stonic": "stonic",
-    },
-    "peugeot": {"208": "208", "308": "308", "3008": "3008", "5008": "5008", "508": "508"},
-}
 
 
 def _to_int(text: str | None) -> int | None:
@@ -129,15 +31,7 @@ class OtomotoScraper:
     def __init__(self):
         self.base_url = "https://www.otomoto.pl/osobowe"
 
-    def _slugs(self, make: str, model: str) -> tuple[str, str]:
-        make_key = make.lower().strip().replace(" ", "-")
-        make_slug = MAKE_SLUGS.get(make_key, make_key)
-        model_key = model.lower().strip()
-        model_slug = MODEL_SLUGS.get(make_slug, {}).get(model_key, model_key.replace(" ", "-"))
-        return make_slug, model_slug
-
-    async def search(self, make: str, model: str, max_pages: int = 1) -> list[dict]:
-        make_slug, model_slug = self._slugs(make, model)
+    async def search(self, make: str, model: str | None, max_pages: int = 1) -> list[dict]:
         listings = []
 
         async with async_playwright() as p:
@@ -148,7 +42,6 @@ class OtomotoScraper:
                     "--disable-setuid-sandbox",
                     "--disable-infobars",
                     "--window-position=0,0",
-                    "--ignore-certificate-errors",
                     "--disable-blink-features=AutomationControlled",
                 ],
             )
@@ -166,7 +59,7 @@ class OtomotoScraper:
             )
 
             for page_num in range(1, max_pages + 1):
-                url = f"{self.base_url}/{make_slug}/{model_slug}?page={page_num}"
+                url = build_url(make, model, page_num)
                 try:
                     await page.goto(url, wait_until="domcontentloaded", timeout=30000)
                     await asyncio.sleep(random.uniform(1, 2))
@@ -181,7 +74,7 @@ class OtomotoScraper:
                         if listing:
                             listings.append(listing)
                 except Exception as e:
-                    print(f"Page {page_num} error: {e}")
+                    log.warning("Strona %s nie powiodła się: %s", page_num, e)
                     continue
 
             await browser.close()
@@ -201,14 +94,31 @@ class OtomotoScraper:
 
             return {
                 "title": title,
-                "price_pln": int("".join(re.findall(r"\d", price_text)) or "0"),
+                "price_pln": _to_int(price_text),
                 "year": _to_int(await self._param(article, "year")),
                 "mileage_km": _to_int(await self._param(article, "mileage")),
                 "fuel_type": await self._param(article, "fuel_type"),
+                "gearbox": await self._param(article, "gearbox"),
+                "image_url": await self._image(article),
                 "url": url if url.startswith("http") else f"https://www.otomoto.pl{url}",
             }
         except Exception:
             return None
+
+    async def _image(self, article) -> str | None:
+        """Pierwsze zdjęcie oferty (src, data-src lub pierwszy wpis srcset); tylko http(s)."""
+        img = await article.query_selector("img")
+        if not img:
+            return None
+        candidates = [
+            await img.get_attribute("src"),
+            await img.get_attribute("data-src"),
+            (await img.get_attribute("srcset") or "").split(",")[0].strip().split(" ")[0],
+        ]
+        for c in candidates:
+            if c and c.startswith("http") and not c.startswith("data:"):
+                return c
+        return None
 
     async def _param(self, article, name: str) -> str | None:
         el = await article.query_selector(f'dd[data-parameter="{name}"]')
@@ -227,23 +137,29 @@ async def process_queue():
         except Exception:
             await asyncio.sleep(5)
             continue
-
         if msg is None:
-            await asyncio.sleep(5)
             continue
 
-        task = json.loads(msg[1])
-        make = task.get("make", "unknown")
-        car_model = task.get("model", "unknown")
-        prediction_id = task.get("prediction_id")
-
-        listings = await scraper.search(make, car_model)
-        result = {
-            "prediction_id": prediction_id,
-            "listings": listings[:10],
-        }
-        r.lpush("scraper:results", json.dumps(result))
+        try:
+            task = json.loads(msg[1])
+            request_id = task["request_id"]
+            make = task.get("make")
+            car_model = task.get("model")
+            if not is_known(make):
+                log.info("Pominięto zlecenie %s: nieznana marka", request_id)
+                continue
+            listings = await scraper.search(make, car_model)
+            result = {
+                "request_id": request_id,
+                "prediction_id": task.get("prediction_id"),
+                "listings": listings[:10],
+            }
+            r.lpush("scraper:results", json.dumps(result))
+        except Exception:
+            log.exception("Błąd przetwarzania zlecenia scrapera")
+            await asyncio.sleep(2)
 
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
     asyncio.run(process_queue())

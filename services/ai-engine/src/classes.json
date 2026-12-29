@@ -1,0 +1,268 @@
+{
+ "classes": [
+  {
+   "make": "Audi",
+   "model": "A3"
+  },
+  {
+   "make": "Audi",
+   "model": "A4"
+  },
+  {
+   "make": "Audi",
+   "model": "A5"
+  },
+  {
+   "make": "Audi",
+   "model": "A6"
+  },
+  {
+   "make": "Audi",
+   "model": "A8"
+  },
+  {
+   "make": "Audi",
+   "model": "Q5"
+  },
+  {
+   "make": "Audi",
+   "model": "Q7"
+  },
+  {
+   "make": "Audi",
+   "model": "TT"
+  },
+  {
+   "make": "BMW",
+   "model": "1 Series"
+  },
+  {
+   "make": "BMW",
+   "model": "3 Series"
+  },
+  {
+   "make": "BMW",
+   "model": "5 Series"
+  },
+  {
+   "make": "BMW",
+   "model": "7 Series"
+  },
+  {
+   "make": "BMW",
+   "model": "X3"
+  },
+  {
+   "make": "BMW",
+   "model": "X5"
+  },
+  {
+   "make": "BMW",
+   "model": "X6"
+  },
+  {
+   "make": "Mercedes-Benz",
+   "model": "C-Class"
+  },
+  {
+   "make": "Mercedes-Benz",
+   "model": "E-Class"
+  },
+  {
+   "make": "Mercedes-Benz",
+   "model": "S-Class"
+  },
+  {
+   "make": "Mercedes-Benz",
+   "model": "A-Class"
+  },
+  {
+   "make": "Mercedes-Benz",
+   "model": "GLC"
+  },
+  {
+   "make": "Mercedes-Benz",
+   "model": "GLE"
+  },
+  {
+   "make": "Volkswagen",
+   "model": "Golf"
+  },
+  {
+   "make": "Volkswagen",
+   "model": "Passat"
+  },
+  {
+   "make": "Volkswagen",
+   "model": "Polo"
+  },
+  {
+   "make": "Volkswagen",
+   "model": "Tiguan"
+  },
+  {
+   "make": "Volkswagen",
+   "model": "Touran"
+  },
+  {
+   "make": "Toyota",
+   "model": "Corolla"
+  },
+  {
+   "make": "Toyota",
+   "model": "Camry"
+  },
+  {
+   "make": "Toyota",
+   "model": "RAV4"
+  },
+  {
+   "make": "Toyota",
+   "model": "Yaris"
+  },
+  {
+   "make": "Toyota",
+   "model": "Avensis"
+  },
+  {
+   "make": "Ford",
+   "model": "Focus"
+  },
+  {
+   "make": "Ford",
+   "model": "Fiesta"
+  },
+  {
+   "make": "Ford",
+   "model": "Kuga"
+  },
+  {
+   "make": "Ford",
+   "model": "Mondeo"
+  },
+  {
+   "make": "Ford",
+   "model": "Mustang"
+  },
+  {
+   "make": "Opel",
+   "model": "Astra"
+  },
+  {
+   "make": "Opel",
+   "model": "Corsa"
+  },
+  {
+   "make": "Opel",
+   "model": "Insignia"
+  },
+  {
+   "make": "Opel",
+   "model": "Mokka"
+  },
+  {
+   "make": "Opel",
+   "model": "Zafira"
+  },
+  {
+   "make": "Renault",
+   "model": "Clio"
+  },
+  {
+   "make": "Renault",
+   "model": "Megane"
+  },
+  {
+   "make": "Renault",
+   "model": "Captur"
+  },
+  {
+   "make": "Renault",
+   "model": "Scenic"
+  },
+  {
+   "make": "Renault",
+   "model": "Talisman"
+  },
+  {
+   "make": "Skoda",
+   "model": "Octavia"
+  },
+  {
+   "make": "Skoda",
+   "model": "Superb"
+  },
+  {
+   "make": "Skoda",
+   "model": "Fabia"
+  },
+  {
+   "make": "Skoda",
+   "model": "Kodiaq"
+  },
+  {
+   "make": "Skoda",
+   "model": "Karoq"
+  },
+  {
+   "make": "Hyundai",
+   "model": "i30"
+  },
+  {
+   "make": "Hyundai",
+   "model": "Tucson"
+  },
+  {
+   "make": "Hyundai",
+   "model": "Santa Fe"
+  },
+  {
+   "make": "Hyundai",
+   "model": "Elantra"
+  },
+  {
+   "make": "Hyundai",
+   "model": "Kona"
+  },
+  {
+   "make": "Kia",
+   "model": "Ceed"
+  },
+  {
+   "make": "Kia",
+   "model": "Sportage"
+  },
+  {
+   "make": "Kia",
+   "model": "Sorento"
+  },
+  {
+   "make": "Kia",
+   "model": "Picanto"
+  },
+  {
+   "make": "Kia",
+   "model": "Stonic"
+  },
+  {
+   "make": "Peugeot",
+   "model": "208"
+  },
+  {
+   "make": "Peugeot",
+   "model": "308"
+  },
+  {
+   "make": "Peugeot",
+   "model": "3008"
+  },
+  {
+   "make": "Peugeot",
+   "model": "5008"
+  },
+  {
+   "make": "Peugeot",
+   "model": "508"
+  }
+ ]
+}

@@ -1,5 +1,7 @@
 from difflib import get_close_matches
 
+from src.classes import makes, models_by_make
+
 MODEL_ALIASES: dict[str, str] = {
     # Audi
     "a4 avant": "a4",
@@ -95,9 +97,6 @@ MODEL_ALIASES: dict[str, str] = {
     "gle350": "gle",
     "gle400": "gle",
     "gle450": "gle",
-    "cla": "a-class",
-    "cla-class": "a-class",
-    "cls": "c-class",
     "e-class coupe": "e-class",
     # Volkswagen
     "golf mk7": "golf",
@@ -113,17 +112,11 @@ MODEL_ALIASES: dict[str, str] = {
     "polo 6r": "polo",
     "polo 6c": "polo",
     "tiguan allspace": "tiguan",
-    "t-cross": "tiguan",
-    "t-roc": "tiguan",
-    "touareg": "tiguan",
     "touran 5t": "touran",
-    "sharan": "touran",
     # Toyota
-    "corolla verso": "corolla",
     "corolla hatchback": "corolla",
     "corolla sedan": "corolla",
     "corolla touring sports": "corolla",
-    "auris": "corolla",
     "camry hybrid": "camry",
     "camry sedan": "camry",
     "rav4 hybrid": "rav4",
@@ -131,12 +124,8 @@ MODEL_ALIASES: dict[str, str] = {
     "rav4 prime": "rav4",
     "yaris cross": "yaris",
     "yaris hybrid": "yaris",
-    "avensis verso": "avensis",
     "avensis sedan": "avensis",
     "avensis wagon": "avensis",
-    "hilux": "rav4",
-    "chr": "yaris",
-    "c-hr": "yaris",
     # Ford
     "focus st": "focus",
     "focus rs": "focus",
@@ -147,12 +136,8 @@ MODEL_ALIASES: dict[str, str] = {
     "kuga hybrid": "kuga",
     "mondeo hybrid": "mondeo",
     "mondeo wagon": "mondeo",
-    "mustang mach-e": "mustang",
     "mustang gt": "mustang",
     "mustang ecoboost": "mustang",
-    "puma": "fiesta",
-    "ecosport": "kuga",
-    "s-max": "mondeo",
     # Opel
     "astra hatchback": "astra",
     "astra sports tourer": "astra",
@@ -162,11 +147,7 @@ MODEL_ALIASES: dict[str, str] = {
     "insignia sports tourer": "insignia",
     "mokka x": "mokka",
     "mokka-e": "mokka",
-    "zafira life": "zafira",
     "zafira tourer": "zafira",
-    "crossland": "mokka",
-    "grandland": "mokka",
-    "combo": "zafira",
     # Renault
     "clio iv": "clio",
     "clio v": "clio",
@@ -181,9 +162,6 @@ MODEL_ALIASES: dict[str, str] = {
     "grand scenic": "scenic",
     "talisman grandtour": "talisman",
     "talisman estate": "talisman",
-    "kadjar": "captur",
-    "arkana": "captur",
-    "laguna": "megane",
     # Skoda
     "octavia iv": "octavia",
     "octavia mk4": "octavia",
@@ -195,9 +173,6 @@ MODEL_ALIASES: dict[str, str] = {
     "fabia combi": "fabia",
     "kodiaq rs": "kodiaq",
     "karoq sportline": "karoq",
-    "scala": "fabia",
-    "kamiq": "karoq",
-    "enyaq": "kodiaq",
     # Hyundai
     "i30 n": "i30",
     "i30 fastback": "i30",
@@ -212,16 +187,11 @@ MODEL_ALIASES: dict[str, str] = {
     "kona hybrid": "kona",
     "kona n": "kona",
     "ix35": "tucson",
-    "ix20": "kona",
-    "ioniq": "elantra",
-    "bayon": "kona",
     # Kia
     "ceed sw": "ceed",
     "ceed sportswagon": "ceed",
     "ceed gt": "ceed",
     "ceed gt-line": "ceed",
-    "proceed": "ceed",
-    "xceed": "ceed",
     "sportage hybrid": "sportage",
     "sportage phev": "sportage",
     "sorento hybrid": "sorento",
@@ -229,11 +199,6 @@ MODEL_ALIASES: dict[str, str] = {
     "picanto x-line": "picanto",
     "picanto gt": "picanto",
     "stonic gt-line": "stonic",
-    "niro": "sportage",
-    "ev6": "sorento",
-    "rio": "picanto",
-    "venga": "stonic",
-    "soul": "stonic",
     # Peugeot
     "e-208": "208",
     "e208": "208",
@@ -251,69 +216,49 @@ MODEL_ALIASES: dict[str, str] = {
     "508 sw": "508",
     "508 pse": "508",
     "508 gt": "508",
-    "407": "508",
-    "rcz": "508",
-    "2008": "208",
-    "408": "308",
-    "4008": "3008",
     # Generic/Synonyms
     "mercedes": "mercedes-benz",
     "mercedes benz": "mercedes-benz",
     "vw": "volkswagen",
     "volkswagen group": "volkswagen",
     "skoda auto": "skoda",
+    "škoda": "skoda",
+    "škoda auto": "skoda",
 }
 
-VALID_MAKES = frozenset(
-    {
-        "audi",
-        "bmw",
-        "mercedes-benz",
-        "volkswagen",
-        "toyota",
-        "ford",
-        "opel",
-        "renault",
-        "skoda",
-        "hyundai",
-        "kia",
-        "peugeot",
-    }
-)
+VALID_MAKES: frozenset[str] = frozenset(m.lower() for m in makes())
 
-VALID_MODELS_BY_MAKE: dict[str, frozenset] = {
-    "audi": frozenset({"a3", "a4", "a5", "a6", "a8", "q5", "q7", "tt"}),
-    "bmw": frozenset({"1 series", "3 series", "5 series", "7 series", "x3", "x5", "x6"}),
-    "mercedes-benz": frozenset({"c-class", "e-class", "s-class", "a-class", "glc", "gle"}),
-    "volkswagen": frozenset({"golf", "passat", "polo", "tiguan", "touran"}),
-    "toyota": frozenset({"corolla", "camry", "rav4", "yaris", "avensis"}),
-    "ford": frozenset({"focus", "fiesta", "kuga", "mondeo", "mustang"}),
-    "opel": frozenset({"astra", "corsa", "insignia", "mokka", "zafira"}),
-    "renault": frozenset({"clio", "megane", "captur", "scenic", "talisman"}),
-    "skoda": frozenset({"octavia", "superb", "fabia", "kodiaq", "karoq"}),
-    "hyundai": frozenset({"i30", "tucson", "santa fe", "elantra", "kona"}),
-    "kia": frozenset({"ceed", "sportage", "sorento", "picanto", "stonic"}),
-    "peugeot": frozenset({"208", "308", "3008", "5008", "508"}),
+VALID_MODELS_BY_MAKE: dict[str, frozenset[str]] = {
+    make.lower(): frozenset(x.lower() for x in models) for make, models in models_by_make().items()
 }
 
+# Dopasowanie rozmyte jest domyślnie wyłączone: zamienia odpowiedzi spoza zbioru klas na najbliższą
+# klasę i zawyża trafność modeli generatywnych. Włącz świadomie (np. FUZZY_MATCH=1) i raportuj osobno.
+FUZZY_MODEL_CUTOFF = 0.85
+FUZZY_MAKE_CUTOFF = 0.85
 
-def normalize_make(raw: str) -> str:
+
+def normalize_make(raw: str, fuzzy: bool = False) -> str:
     cleaned = raw.strip().lower()
     cleaned = MODEL_ALIASES.get(cleaned, cleaned)
     if cleaned in VALID_MAKES:
         return cleaned
-    match = get_close_matches(cleaned, list(VALID_MAKES), n=1, cutoff=0.8)
-    return match[0] if match else "unknown"
+    if fuzzy:
+        match = get_close_matches(cleaned, list(VALID_MAKES), n=1, cutoff=FUZZY_MAKE_CUTOFF)
+        if match:
+            return match[0]
+    return "unknown"
 
 
-def normalize_model(raw: str, make: str = "") -> str:
+def normalize_model(raw: str, make: str = "", fuzzy: bool = False) -> str:
     cleaned = raw.strip().lower()
     cleaned = MODEL_ALIASES.get(cleaned, cleaned)
     if make and make in VALID_MODELS_BY_MAKE:
         valid_models = VALID_MODELS_BY_MAKE[make]
         if cleaned in valid_models:
             return cleaned
-        match = get_close_matches(cleaned, list(valid_models), n=1, cutoff=0.6)
-        if match:
-            return match[0]
+        if fuzzy:
+            match = get_close_matches(cleaned, list(valid_models), n=1, cutoff=FUZZY_MODEL_CUTOFF)
+            if match:
+                return match[0]
     return cleaned
